@@ -255,11 +255,12 @@ public class MainActivity extends Activity {
         Config.saveTv(this, chosenName == null ? "电视" : chosenName, host, code);
 
         if ("app".equals(mode) && !Privilege.hasPermission()) {
+            final String finalHost = host, finalCode = code;
             new AlertDialog.Builder(this)
                     .setTitle("还差一步：Shizuku 授权")
                     .setMessage("「指定应用后台投屏」要借 shell 身份把应用放到手机里一块看不见的独立屏上，这样你才能边刷手机边让电视播。\n\n点【去授权】装好并授权；也可以改用「整屏投屏」先体验。")
                     .setPositiveButton("去授权", (d, w) -> shizukuGuide())
-                    .setNeutralButton("仍要尝试", (d, w) -> doStart(host, code, mode, audio))
+                    .setNeutralButton("仍要尝试", (d, w) -> doStart(finalHost, finalCode, mode, audio))
                     .setNegativeButton("取消", null).show();
             return;
         }
