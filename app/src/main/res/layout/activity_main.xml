@@ -9,7 +9,8 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="16dp">
+        android:padding="16dp"
+        android:paddingBottom="36dp">
 
         <TextView
             android:layout_width="wrap_content"
@@ -88,8 +89,11 @@
                 android:id="@+id/btn_manual"
                 android:layout_width="wrap_content"
                 android:layout_height="44dp"
+                android:background="@drawable/bg_primary"
                 android:text="确定"
-                android:textSize="13sp" />
+                android:textColor="#04121F"
+                android:textSize="13sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <TextView

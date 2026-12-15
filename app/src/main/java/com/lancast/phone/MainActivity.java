@@ -82,10 +82,16 @@ public class MainActivity extends Activity {
         refreshPrivilege();
         tvShizuku.postDelayed(new Runnable() {
             @Override public void run() {
+                Privilege.ensure();
                 refreshPrivilege();
                 tvShizuku.postDelayed(this, 2500);
             }
         }, 2500);
+        tvNet.postDelayed(() -> {
+            if (tvs.isEmpty() && etIp.getText().toString().trim().isEmpty()) {
+                tvNet.setText("没搜到电视？确认电视端已装并打开、连同一 WiFi；可直接填电视屏幕上显示的 IP 与配对码，点【确定】");
+            }
+        }, 6000);
     }
 
     private void bindViews() {

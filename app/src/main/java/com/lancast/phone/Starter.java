@@ -7,12 +7,12 @@ import android.content.Intent;
 public final class Starter {
     private Starter() {}
 
-    public static final String[] RES_LABEL = {"1280×720 · 推荐", "1920×1080 · 高清", "960×540 · 省电", "854×480 · 最省"};
+    public static final String[] RES_LABEL = {"720p 推荐", "1080p 高清", "540p 省电", "480p 最省"};
     public static final int[][] RES_WH = {{1280, 720}, {1920, 1080}, {960, 540}, {854, 480}};
     public static final int[] FPS = {30, 24, 60};
-    public static final String[] FPS_LABEL = {"30 帧", "24 帧", "60 帧"};
+    public static final String[] FPS_LABEL = {"30帧", "24帧", "60帧"};
     public static final int[] BIT = {4000000, 2000000, 6000000, 8000000, 1500000};
-    public static final String[] BIT_LABEL = {"4 Mbps · 推荐", "2 Mbps", "6 Mbps", "8 Mbps", "1.5 Mbps · 省流"};
+    public static final String[] BIT_LABEL = {"4M 推荐", "2M", "6M", "8M", "1.5M 省流"};
 
     public static Intent build(Context c, String host, String code, String mode,
                                String pkg, String label, String component,

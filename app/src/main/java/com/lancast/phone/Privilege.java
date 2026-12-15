@@ -47,15 +47,23 @@ public final class Privilege {
         try { Shizuku.requestPermission(code); } catch (Throwable t) { Log.w(TAG, "请求授权失败", t); }
     }
 
+    public static boolean channelReady() { return remote != null; }
+
+    /** 授权后主动重试绑定，避免 UserService 冷启动慢导致一直停在「未就绪」 */
+    public static void ensure() {
+        if (hasPermission() && remote == null) bind();
+    }
+
     public static String describe() {
         if (!available()) return "未检测到 Shizuku（后台指定应用投屏需要它）";
         if (!hasPermission()) return "Shizuku 已安装，尚未授权本应用";
-        return remote != null ? "Shizuku 已就绪 · 后台独立屏可用" : "Shizuku 已授权，正在建立特权通道…";
+        return remote != null ? "Shizuku 已就绪 · 后台独立屏可用"
+                : "Shizuku 已授权 · 选【指定应用后台投屏】即自动建立通道（首次约几秒）";
     }
 
     private static synchronized void bind() {
         if (app == null || remote != null) return;
-        if (System.currentTimeMillis() - bindAt < 3000) return;
+        if (System.currentTimeMillis() - bindAt < 2000) return;
         bindAt = System.currentTimeMillis();
         try {
             Shizuku.UserServiceArgs args = new Shizuku.UserServiceArgs(
@@ -77,7 +85,7 @@ public final class Privilege {
         if (!hasPermission()) { bind(); }
         if (remote == null) {
             bind();
-            long until = System.currentTimeMillis() + 1600;
+            long until = System.currentTimeMillis() + 6000;
             while (remote == null && System.currentTimeMillis() < until) {
                 try { Thread.sleep(60); } catch (InterruptedException e) { break; }
             }
