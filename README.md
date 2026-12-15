@@ -75,6 +75,17 @@
 
 `.github/workflows/build.yml`：`assembleRelease` → `lancast-phone.apk` → `gh release upload latest ... --clobber`。
 
-## 致谢与许可
+## 设计来源（不造轮子）
 
-MIT。设计上参考了 scrcpy `--new-display` 的虚拟显示思路、Shizuku-API 的 UserService 范式、AOSP「媒体投影 / Activity launch policy」文档，以及 MyCast、AndroidScreenCaster 等 MediaProjection+MediaCodec 局域网投屏示例的分帧协议；实现代码为全新编写。
+核心实现不是从零手搓，而是对齐成熟项目，详见 [THIRD_PARTY.md](THIRD_PARTY.md)：
+
+- **scrcpy**（158k★, Apache-2.0）`NewDisplayCapture.java`：虚拟屏隐藏 flag 位值、按 SDK 分级组合、shell 身份建屏架构
+- **Mika**（11.4k★, Apache-2.0）`ShellService.kt`：`displayFlags(sdk, trusted)` 焦点隔离、`STEAL_TOP_FOCUS_DISABLED` 约束、仅 `SecurityException` 时降级去可信标志
+- **Shizuku-API** 官方 demo：`bindUserService(UserServiceArgs, ServiceConnection)` 范式，不用已废弃的 `newProcess`
+- **AndroidScreenCaster** / MyCast 类方案：H.264 Annex B 配置帧重发、长度前缀分帧、UDP 发现 + 双通道分层
+
+最关键的架构修正：**可信虚拟屏在 shell(UID 2000) 进程里创建**，Surface 经 AIDL 传入，而不是普通 App 用 `getSystemService` 硬建；启动后用 `am stack list` 回读任务栈确认落点。这两点直接来自上述项目的踩坑记录。
+
+## 许可
+
+MIT；第三方声明见 [THIRD_PARTY.md](THIRD_PARTY.md)。

@@ -200,7 +200,7 @@ public class CastService extends Service {
                 if (id < 0) throw new Exception("无法创建后台独立屏");
                 if (component == null || component.isEmpty()) component = resolveComponent(pkg);
                 if (component == null) throw new Exception("找不到该应用的启动入口");
-                if (!launchOnDisplay(id, component))
+                if (!launchOnDisplay(id, pkg, component))
                     throw new Exception("需要 Shizuku 授权，才能在后台屏启动应用");
             }
 
@@ -222,16 +222,53 @@ public class CastService extends Service {
         }
     }
 
-    private boolean launchOnDisplay(int id, String comp) {
-        String cmd = "am start --display " + id + " --windowingMode 1 -n " + comp;
-        String out = Privilege.exec(cmd);
-        if (out == null) return false;
-        String low = out.toLowerCase();
-        if (low.contains("error") || low.contains("exception") || low.contains("denied")) {
-            Log.w(TAG, "shell 启动失败: " + out);
+    /** 借鉴虚拟副屏实践：先解析 Activity，再看退出码，最后回读任务栈确认真的落在目标屏 */
+    private boolean launchOnDisplay(int id, String pkg, String comp) {
+        String component = comp;
+        if (component == null || component.isEmpty()) {
+            String out = Privilege.exec("cmd package resolve-activity --brief " + pkg);
+            if (out != null) {
+                String[] lines = out.split("\n");
+                for (int i = lines.length - 1; i >= 0; i--) {
+                    if (lines[i].contains("/")) { component = lines[i].trim(); break; }
+                }
+            }
+        }
+        if (component == null || component.isEmpty()) return false;
+        String out = Privilege.exec("am start --display " + id + " --windowingMode 1 -n " + component);
+        if (out == null || exitCode(out) != 0) {
+            Log.w(TAG, "am start 失败: " + out);
             return false;
         }
-        return true;
+        // 命令返回 0 不代表落点对：等 UI 落定，再读任务栈归属
+        try { Thread.sleep(900); } catch (InterruptedException ignored) {}
+        for (int i = 0; i < 6; i++) {
+            if (packageOnDisplay(pkg, id)) return true;
+            try { Thread.sleep(300); } catch (InterruptedException ignored) {}
+        }
+        Log.w(TAG, "落点校验未通过，包 " + pkg + " 不在 display " + id);
+        return false;
+    }
+
+    private static int exitCode(String out) {
+        int k = out.indexOf("__EXIT__");
+        if (k < 0) return -1;
+        int e = out.indexOf('\n', k);
+        try { return Integer.parseInt(out.substring(k + 8, e < 0 ? out.length() : e).trim()); }
+        catch (Exception ignored) { return -1; }
+    }
+
+    private boolean packageOnDisplay(String pkg, int displayId) {
+        String s = Privilege.exec("am stack list");
+        if (s != null && s.contains("displayId=" + displayId) && s.contains(pkg + "/")) return true;
+        s = Privilege.exec("dumpsys activity activities");
+        if (s == null) return false;
+        // 按 displayId=N 分段，段内 Task{... I=包名/...} 归属该屏
+        String[] parts = s.split("displayId=");
+        for (String p : parts) {
+            if (p.startsWith(String.valueOf(displayId)) && p.contains("I=" + pkg + "/")) return true;
+        }
+        return false;
     }
 
     private String resolveComponent(String p) {
@@ -253,7 +290,7 @@ public class CastService extends Service {
             if (id < 0 || comp == null) { broadcast("切换失败", "后台独立屏不可用"); return; }
             final String c = comp;
             new Thread(() -> {
-                boolean ok = launchOnDisplay(id, c);
+                boolean ok = launchOnDisplay(id, p, c);
                 main.post(() -> {
                     if (!ok) { broadcast("切换失败", "Shizuku 命令未成功"); return; }
                     pkg = p; label = l; component = c;

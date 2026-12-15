@@ -1,5 +1,7 @@
 package com.lancast.phone;
 
+import android.view.Surface;
+
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -7,13 +9,27 @@ import java.nio.charset.StandardCharsets;
 import moe.shizuku.server.IUserService;
 
 /**
- * 这个类不在普通 App 进程里跑：Shizuku 会用 app_process 以 shell(UID 2000) 或 root 身份加载它。
- * 系统允许 shell 身份在指定 display 上启动任意应用，这正是「后台独立屏投屏」的关键。
+ * Shizuku UserService：由 app_process 以 shell(UID 2000) 或 root 身份加载的类，
+ * 不是普通 App 进程。虚拟屏创建、shell 命令都在这里执行，主进程只做 UI 与控制。
+ *
+ * 接口范式来自 RikkaApps/Shizuku-API 官方 demo；
+ * 建屏实现来自 scrcpy NewDisplayCapture 与 Mika ShellService。
  */
 public class CastUserService extends IUserService.Stub {
     public CastUserService() {}
 
-    @Override public void destroy() { System.exit(0); }
+    @Override public void destroy() {
+        ShellDisplay.release();
+        System.exit(0);
+    }
+
+    @Override public int uid() { return android.os.Process.myUid(); }
+
+    @Override public int createVirtualDisplay(Surface surface, int w, int h, int dpi) {
+        return ShellDisplay.create(surface, w, h, dpi);
+    }
+
+    @Override public void releaseVirtualDisplay() { ShellDisplay.release(); }
 
     @Override public String exec(String command) {
         StringBuilder sb = new StringBuilder();
@@ -25,8 +41,8 @@ public class CastUserService extends IUserService.Stub {
                     new InputStreamReader(p.getErrorStream(), StandardCharsets.UTF_8));
             String line;
             while ((line = r.readLine()) != null) sb.append(line).append('\n');
+            sb.append("__EXIT__").append(p.waitFor()).append('\n');
             while ((line = er.readLine()) != null) sb.append(line).append('\n');
-            p.waitFor();
             return sb.toString();
         } catch (Exception e) {
             return "ERR:" + e;

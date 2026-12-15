@@ -1,0 +1,26 @@
+# 第三方代码与设计来源
+
+本项目不重复造轮子，核心实现直接对齐以下成熟开源项目。按各自许可证保留声明。
+
+| 项目 | 许可证 | 借鉴位置 | 用于本项目的哪部分 |
+|---|---|---|---|
+| [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy) (158k★) | Apache-2.0 | `server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java`、`wrappers/DisplayManager.java`、`wrappers/ServiceManager.java` | 虚拟屏隐藏 flag 常量取值、按 SDK 分级组合、`createNewVirtualDisplay` 与 shell 身份建屏架构、码流与控制通道分离 |
+| [wangzan101/Mika](https://github.com/wangzan101/Mika) (11.4k★) | Apache-2.0 | `app/src/main/java/com/wangzan101/mika/cap/phone/shell/ShellService.kt` | `displayFlags(sdk, trusted)` 焦点隔离组合、`STEAL_TOP_FOCUS_DISABLED` 需与 `OWN_FOCUS`+`TRUSTED` 同用、`retryWithoutTrust` 仅 SecurityException 降级、反射构造 DisplayManager 而不是 `getSystemService` |
+| [RikkaApps/Shizuku-API](https://github.com/RikkaApps/Shizuku-API) | MIT | `demo`、`api` 模块 | `Shizuku.bindUserService(UserServiceArgs, ServiceConnection)` 官方范式、AIDL `destroy()`、`ShizukuProvider` 声明；不使用已废弃的 `Shizuku.newProcess` |
+| [magicsih/AndroidScreenCaster](https://github.com/magicsih/AndroidScreenCaster) | MIT | 发送端编码与 TCP 分帧 | H.264 Annex B 配置帧（SPS/PPS）重发、长度前缀 TCP 分帧、仅视频最小链路 |
+| [MyCast](https://github.com) 类局域网投屏方案 | - | sender/receiver/common | UDP 广播发现 + 控制/码流双通道分层 |
+| AOSP `Activity launch policy` / `MediaProjection` 文档 | CC-BY | - | `ActivityOptions.setLaunchDisplayId` 与跨屏启动限制、应用屏幕共享边界 |
+
+## 具体对齐点（对比原先手搓版本）
+
+1. **隐藏 flag 不再靠 `getDeclaredField` 猜**：照 scrcpy `NewDisplayCapture` 直接硬编码 AOSP 内的位值（`1<<6` … `1<<17`），这些常量本就不在 public SDK 里，硬编码比反射更可靠。
+2. **按 SDK 分级而非全量 OR**：Android 13 才加 `TRUSTED/OWN_DISPLAY_GROUP/ALWAYS_UNLOCKED/TOUCH_FEEDBACK_DISABLED`，Android 14 才加 `OWN_FOCUS`；`STEAL_TOP_FOCUS_DISABLED` 只在 trusted 且 14+ 时加，否则主屏焦点会被抢。
+3. **降级策略照 Mika**：只有捕获到 `SecurityException`（如 shell 缺 `ADD_TRUSTED_DISPLAY`）才去掉可信标志重试，其它异常原样报错，不再挨个 flag 盲目试。
+4. **建屏放到 shell 身份进程**：普通 App 建可信虚拟屏受 `ADD_TRUSTED_DISPLAY`（signature|role）限制。改为通过 Shizuku UserService 在 `app_process`/UID 2000 进程内用反射构造 `DisplayManager`（`DisplayManager(Context)` 隐藏构造器），Surface 经 AIDL 传入；失败才回退 App 进程公开屏。
+5. **不再用已废弃的 `Shizuku.newProcess` 反射兜底**：单一 UserService 通道，失败明确报错。
+6. **启动落点回读校验**：照虚拟副屏实践，`am start --display` 后用 `am stack list` / `dumpsys activity activities` 轮询确认目标包确实落在虚拟屏，而不是只靠 shell 输出里有没有 "error" 猜。
+7. **配置帧重发**：关键帧前重发 SPS/PPS，对齐 Annex B 实践，换台/重连后解码器能立刻起画。
+
+## 许可证说明
+
+scrcpy 与 Mika 为 Apache-2.0，Shizuku-API 与 AndroidScreenCaster 为 MIT。本项目借鉴的是设计方案、常量取值与接口范式，实现代码为本项目重新编写；若后续直接引入其源码文件，将按 Apache-2.0 要求保留版权头与 NOTICE。
