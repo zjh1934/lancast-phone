@@ -1,0 +1,338 @@
+package com.lancast.phone;
+
+import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.media.projection.MediaProjection;
+import android.media.projection.MediaProjectionManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.util.Log;
+import android.view.Surface;
+
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+
+/**
+ * 手机端投屏内核。全程前台服务 + 独立线程：手机主屏想干什么就干什么，
+ * 通过 ACTION_SWITCH 可以在任意时刻换掉电视上正在播的那个应用。
+ */
+public class CastService extends Service {
+    private static final String TAG = "LanCast/Svc";
+    private static final String CH = "lancast_phone";
+
+    public static final String ACTION_START  = "com.lancast.phone.START";
+    public static final String ACTION_SWITCH = "com.lancast.phone.SWITCH";
+    public static final String ACTION_STOP   = "com.lancast.phone.STOP";
+    public static final String ACTION_NEXT   = "com.lancast.phone.NEXT";
+    public static final String ACTION_STATUS = "com.lancast.phone.STATUS";
+
+    private static volatile CastService sInstance;
+    public static boolean isCasting() { CastService s = sInstance; return s != null && s.casting; }
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private MediaProjectionManager mpm;
+    private volatile boolean casting;
+    private String host, code, mode, pkg, label, component, tvName;
+    private int w = 1280, h = 720, fps = 30, bitrate = 4000000, dpi = 320;
+    private boolean audio, needProjection;
+    private Intent projectionData;
+
+    private ControlClient control;
+    private Socket videoSocket;
+    private OutputStream videoOut;
+    private Encoder encoder;
+    private VirtualScreen vscreen;
+    private VirtualDisplay mirror;
+    private MediaProjection projection;
+    private Thread starter;
+
+    @Override public void onCreate() {
+        super.onCreate();
+        sInstance = this;
+        mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+        makeChannel();
+    }
+
+    private void makeChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                NotificationChannel c = new NotificationChannel(CH, "幻屏投屏",
+                        NotificationManager.IMPORTANCE_LOW);
+                c.setDescription("后台投屏控制");
+                nm.createNotificationChannel(c);
+            }
+        }
+    }
+
+    private Notification notify(String text) {
+        PendingIntent stop = PendingIntent.getService(this, 1,
+                new Intent(this, CastService.class).setAction(ACTION_STOP),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent next = PendingIntent.getService(this, 2,
+                new Intent(this, CastService.class).setAction(ACTION_NEXT),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CH) : new Notification.Builder(this);
+        return b.setSmallIcon(android.R.drawable.stat_sys_upload)
+                .setContentTitle("幻屏 · 控制端")
+                .setContentText(text)
+                .setOngoing(true)
+                .addAction(android.R.drawable.ic_media_play, "换一个", next)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止", stop)
+                .build();
+    }
+
+    private void startFg(boolean projectionType) {
+        Notification n = notify("正在连接电视…");
+        int type = projectionType ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                                  : ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
+        if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, type);
+        else startForeground(1, n);
+    }
+
+    private void updateNotification() {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) nm.notify(1, notify(label + " → " + tvName + "（点击换一个/停止）"));
+    }
+
+    @Override public int onStartCommand(Intent i, int flags, int startId) {
+        if (i == null) return START_NOT_STICKY;
+        String a = i.getAction();
+        if (ACTION_STOP.equals(a)) { stopCast(true); stopSelf(); return START_NOT_STICKY; }
+        if (ACTION_NEXT.equals(a)) { nextApp(); return START_STICKY; }
+        if (ACTION_SWITCH.equals(a)) {
+            doSwitch(i.getStringExtra("pkg"), i.getStringExtra("label"), i.getStringExtra("component"));
+            return START_STICKY;
+        }
+        if (ACTION_START.equals(a)) {
+            if (casting) stopCast(false);
+            host = i.getStringExtra("host");
+            code = i.getStringExtra("code");
+            mode = i.getStringExtra("mode");
+            pkg = i.getStringExtra("pkg");
+            label = i.getStringExtra("label");
+            component = i.getStringExtra("component");
+            w = i.getIntExtra("w", 1280);
+            h = i.getIntExtra("h", 720);
+            fps = i.getIntExtra("fps", 30);
+            bitrate = i.getIntExtra("bit", 4000000);
+            dpi = i.getIntExtra("dpi", 320);
+            audio = i.getBooleanExtra("audio", false);
+            projectionData = (Intent) i.getParcelableExtra("projection_data");
+            needProjection = "screen".equals(mode) || audio;
+            startFg(needProjection);
+            starter = new Thread(this::runStart, "lancast-start");
+            starter.setDaemon(true);
+            starter.start();
+        }
+        return START_STICKY;
+    }
+
+    private final ControlClient.Callback controlCb = new ControlClient.Callback() {
+        @Override public void onMessage(JSONObject j) {
+            String cmd = j.optString("cmd");
+            if ("request_switch".equals(cmd)) {
+                String p = j.optString("pkg"), l = j.optString("label");
+                doSwitch(p, l, resolveComponent(p));
+            } else if ("request_stop".equals(cmd)) {
+                main.post(() -> { stopCast(false); stopSelf(); });
+            }
+        }
+        @Override public void onGone() {}
+    };
+
+    private void runStart() {
+        try {
+            control = new ControlClient();
+            if (!control.connect(host, controlCb)) throw new Exception("连不上电视，检查 IP 和同一 WiFi");
+            control.send(new JSONObject().put("cmd", "hello").put("code", code)
+                    .put("device", Build.MODEL).put("v", Protocol.VERSION));
+            JSONObject r = control.waitFor("status", 6000);
+            if (r == null || "error".equals(r.optString("cmd")))
+                throw new Exception(r == null ? "电视无响应" : r.optString("msg", "配对码不正确"));
+            tvName = r.optString("tv", host);
+
+            control.send(new JSONObject().put("cmd", "start")
+                    .put("w", w).put("h", h).put("fps", fps)
+                    .put("codec", "avc").put("audio", audio)
+                    .put("mode", mode).put("pkg", pkg).put("label", label));
+            JSONObject ready = control.waitFor("ready", 6000);
+            if (ready == null || !"ready".equals(ready.optString("cmd")))
+                throw new Exception("电视解码器未就绪，可降低分辨率重试");
+
+            videoSocket = new Socket();
+            videoSocket.connect(new InetSocketAddress(host, Protocol.VIDEO_PORT), 5000);
+            videoSocket.setTcpNoDelay(true);
+            videoSocket.setSendBufferSize(512 * 1024);
+            videoOut = videoSocket.getOutputStream();
+
+            Encoder.Sink sink = (t, b, o, l) -> {
+                try { Protocol.writeFrame(videoOut, t, b, o, l); }
+                catch (IOException e) { streamBroken(); }
+            };
+            encoder = new Encoder();
+            Surface surface = encoder.startVideo(w, h, fps, bitrate, sink);
+
+            if ("screen".equals(mode)) {
+                if (projectionData == null) throw new Exception("缺少录屏授权");
+                projection = mpm.getMediaProjection(Activity.RESULT_OK, projectionData);
+                mirror = projection.createVirtualDisplay("lancast-mirror", w, h, dpi,
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null);
+            } else {
+                vscreen = new VirtualScreen(this);
+                int id = vscreen.create(surface, w, h, dpi);
+                if (id < 0) throw new Exception("无法创建后台独立屏");
+                if (component == null || component.isEmpty()) component = resolveComponent(pkg);
+                if (component == null) throw new Exception("找不到该应用的启动入口");
+                if (!launchOnDisplay(id, component))
+                    throw new Exception("需要 Shizuku 授权，才能在后台屏启动应用");
+            }
+
+            if (audio) {
+                MediaProjection mp = projection;
+                if (mp == null && projectionData != null)
+                    mp = mpm.getMediaProjection(Activity.RESULT_OK, projectionData);
+                if (mp != null) encoder.startAudio(mp, sink);
+            }
+
+            casting = true;
+            Config.pushRecent(this, pkg, label, component);
+            Config.saveTv(this, tvName, host, code);
+            updateNotification();
+            broadcast("正在投屏", label + " → " + tvName);
+        } catch (Exception e) {
+            Log.w(TAG, "启动投屏失败", e);
+            fail(e.getMessage() == null ? "启动失败" : e.getMessage());
+        }
+    }
+
+    private boolean launchOnDisplay(int id, String comp) {
+        String cmd = "am start --display " + id + " --windowingMode 1 -n " + comp;
+        String out = Privilege.exec(cmd);
+        if (out == null) return false;
+        String low = out.toLowerCase();
+        if (low.contains("error") || low.contains("exception") || low.contains("denied")) {
+            Log.w(TAG, "shell 启动失败: " + out);
+            return false;
+        }
+        return true;
+    }
+
+    private String resolveComponent(String p) {
+        if (p == null || p.isEmpty()) return null;
+        try {
+            Intent it = getPackageManager().getLaunchIntentForPackage(p);
+            if (it != null && it.getComponent() != null)
+                return it.getComponent().flattenToShortString();
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private void doSwitch(String p, String l, String comp) {
+        if (!casting) { broadcast("提示", "请先开始投屏"); return; }
+        if (p == null || p.isEmpty()) return;
+        if (comp == null || comp.isEmpty()) comp = resolveComponent(p);
+        if ("app".equals(mode)) {
+            int id = vscreen != null ? vscreen.id() : -1;
+            if (id < 0 || comp == null) { broadcast("切换失败", "后台独立屏不可用"); return; }
+            final String c = comp;
+            new Thread(() -> {
+                boolean ok = launchOnDisplay(id, c);
+                main.post(() -> {
+                    if (!ok) { broadcast("切换失败", "Shizuku 命令未成功"); return; }
+                    pkg = p; label = l; component = c;
+                    Config.pushRecent(this, p, l, c);
+                    if (encoder != null) encoder.requestSync();
+                    try { control.send(new JSONObject().put("cmd", "switch").put("pkg", p).put("label", l)); }
+                    catch (Exception ignored) {}
+                    updateNotification();
+                    broadcast("正在投屏", l + " → " + tvName);
+                });
+            }, "lancast-switch").start();
+        } else {
+            try {
+                Intent it = getPackageManager().getLaunchIntentForPackage(p);
+                if (it != null) { it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(it); }
+            } catch (Exception ignored) {}
+            pkg = p; label = l;
+            try { control.send(new JSONObject().put("cmd", "switch").put("pkg", p).put("label", l)); }
+            catch (Exception ignored) {}
+            updateNotification();
+            broadcast("整屏模式", "手机前台已切到 " + l);
+        }
+    }
+
+    private void nextApp() {
+        java.util.List<Config.Recent> list = Config.recent(this);
+        if (list.isEmpty()) { broadcast("提示", "还没有常用应用"); return; }
+        for (Config.Recent r : list) {
+            if (!r.pkg.equals(pkg)) { doSwitch(r.pkg, r.label, r.component); return; }
+        }
+        doSwitch(list.get(0).pkg, list.get(0).label, list.get(0).component);
+    }
+
+    private void streamBroken() {
+        main.post(() -> { if (casting || control != null) fail("码流中断，检查 WiFi 连接"); });
+    }
+
+    private void fail(String msg) {
+        broadcast("失败", msg);
+        clean(false);
+        casting = false;
+        stopForeground(true);
+        stopSelf();
+    }
+
+    private void stopCast(boolean tellTv) {
+        casting = false;
+        clean(tellTv);
+        broadcast("已停止", "");
+        stopForeground(true);
+    }
+
+    private void clean(boolean tellTv) {
+        if (encoder != null) encoder.stop();
+        try { if (mirror != null) mirror.release(); } catch (Exception ignored) {}
+        if (vscreen != null) vscreen.release();
+        try { if (projection != null) projection.stop(); } catch (Exception ignored) {}
+        if (control != null && tellTv) {
+            try { control.send(new JSONObject().put("cmd", "stop")); } catch (Exception ignored) {}
+        }
+        try { if (videoOut != null) Protocol.writeFrame(videoOut, Protocol.T_EOS, new byte[0], 0, 0); }
+        catch (Exception ignored) {}
+        if (control != null) control.close();
+        try { if (videoSocket != null) videoSocket.close(); } catch (Exception ignored) {}
+        videoOut = null; videoSocket = null; encoder = null; mirror = null;
+        vscreen = null; projection = null; control = null;
+        if (starter != null) starter.interrupt();
+    }
+
+    private void broadcast(String state, String detail) {
+        sendBroadcast(new Intent(ACTION_STATUS).setPackage(getPackageName())
+                .putExtra("state", state).putExtra("detail", detail).putExtra("casting", casting));
+    }
+
+    @Override public IBinder onBind(Intent i) { return null; }
+
+    @Override public void onDestroy() {
+        sInstance = null;
+        clean(false);
+        super.onDestroy();
+    }
+}

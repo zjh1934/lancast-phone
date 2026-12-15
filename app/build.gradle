@@ -1,0 +1,54 @@
+plugins {
+    id 'com.android.application'
+}
+
+// 包名 + 签名永久固定：任何一次 CI 构建出来的 APK 都能直接覆盖安装，不会要求卸载重装。
+android {
+    namespace 'com.lancast.phone'
+    compileSdk 35
+
+    signingConfigs {
+        lancast {
+            storeFile file('../signing/lancast.jks')
+            storePassword 'lancast2026'
+            keyAlias 'lancast'
+            keyPassword 'lancast2026'
+        }
+    }
+
+    defaultConfig {
+        applicationId 'com.lancast.phone'
+        minSdk 29
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+
+    buildTypes {
+        debug { signingConfig signingConfigs.lancast }
+        release {
+            signingConfig signingConfigs.lancast
+            minifyEnabled false
+        }
+    }
+
+    buildFeatures {
+        aidl true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lintOptions {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    // Shizuku：用 shell(UID 2000) 身份在后台虚拟屏上启动/切换应用，主屏完全不受影响
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
+}
