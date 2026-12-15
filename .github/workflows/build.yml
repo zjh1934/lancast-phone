@@ -28,9 +28,18 @@ jobs:
       - name: 编译 Release
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          set -o pipefail
+          ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
           cp app/build/outputs/apk/release/app-release.apk lancast-phone.apk
           ls -lh lancast-phone.apk
+
+      - name: 失败日志回传
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tail -c 30000 build.log > err.txt || echo "无日志" > err.txt
+          gh issue create --title "构建失败诊断 #${GITHUB_RUN_NUMBER}" --body-file err.txt || true
 
       - name: 发布固定直链（永不变动）
         env:

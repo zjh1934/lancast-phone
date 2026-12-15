@@ -190,7 +190,7 @@ public class MainActivity extends Activity {
                 String comp = r.activityInfo.packageName + "/" + r.activityInfo.name;
                 list.add(new AppEntry(label, r.activityInfo.packageName, comp, r.loadIcon(pm)));
             }
-            final Comparator<String> cmp = Collator.getInstance(Locale.CHINA);
+            final Collator cmp = Collator.getInstance(Locale.CHINA);
             Collections.sort(list, (a, b) -> cmp.compare(a.label, b.label));
             runOnUiThread(() -> {
                 appAdapter.setAll(list);
@@ -297,21 +297,23 @@ public class MainActivity extends Activity {
     }
 
     private void askPermissions() {
-        if (Build.VERSION.SDK_INT >= 33) {
-            java.util.List<String> p = new ArrayList<>();
-            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
-                    != PackageManager.PERMISSION_GRANTED)
-                p.add(android.Manifest.permission.POST_NOTIFICATIONS);
-            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
-                    != PackageManager.PERMISSION_GRANTED)
-                p.add(android.Manifest.permission.RECORD_AUDIO);
-            if (!p.isEmpty()) requestPermissions(p.toArray(new String[0]), REQ_PERM);
-        }
+        java.util.List<String> p = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                   != PackageManager.PERMISSION_GRANTED)
+            p.add(android.Manifest.permission.POST_NOTIFICATIONS);
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED)
+            p.add(android.Manifest.permission.RECORD_AUDIO);
+        if (!p.isEmpty()) requestPermissions(p.toArray(new String[0]), REQ_PERM);
     }
 
     @Override protected void onResume() {
         super.onResume();
-        registerReceiver(statusReceiver, new IntentFilter(CastService.ACTION_STATUS));
+        if (Build.VERSION.SDK_INT >= 33)
+            registerReceiver(statusReceiver, new IntentFilter(CastService.ACTION_STATUS),
+                    Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(statusReceiver, new IntentFilter(CastService.ACTION_STATUS));
         btnStart.setEnabled(!CastService.isCasting());
         btnStop.setEnabled(CastService.isCasting());
     }
