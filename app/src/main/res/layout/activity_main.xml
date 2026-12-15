@@ -284,6 +284,62 @@
                 android:nestedScrollingEnabled="true" />
         </LinearLayout>
 
+        <!-- ⑤ 后台屏遥控 -->
+        <LinearLayout
+            android:id="@+id/card_keys"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="⑤  后台屏遥控"
+                android:textColor="#38BDF8"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="按键只作用于电视里那个后台应用，碰不到手机前台（HOME 已禁用）"
+                android:textColor="#64748B"
+                android:textSize="12sp" />
+
+            <GridLayout
+                android:id="@+id/grid_keys"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:columnCount="3"
+                android:useDefaultMargins="true">
+
+                <Button android:tag="4"  android:layout_width="0dp" android:layout_height="42dp" android:layout_columnWeight="1" android:background="@drawable/bg_key" android:text="返回"     android:textColor="#E2E8F0" android:textSize="13sp" />
+                <Button android:tag="19" android:layout_width="0dp" android:layout_height="42dp" android:layout_columnWeight="1" android:background="@drawable/bg_key" android:text="上"        android:textColor="#E2E8F0" android:textSize="13sp" />
+                <Button android:tag="85" android:layout_width="0dp" android:layout_height="42dp" android:layout_columnWeight="1" android:background="@drawable/bg_key" android:text="播放/暂停" android:textColor="#E2E8F0" android:textSize="13sp" />
+                <Button android:tag="21" android:layout_width="0dp" android:layout_height="42dp" android:layout_columnWeight="1" android:background="@drawable/bg_key" android:text="左"        android:textColor="#E2E8F0" android:textSize="13sp" />
+                <Button android:tag="23" android:layout_width="0dp" android:layout_height="42dp" android:layout_columnWeight="1" android:background="@drawable/bg_key" android:text="确认"      android:textColor="#E2E8F0" android:textSize="13sp" />
+                <Button android:tag="22" android:layout_width="0dp" android:layout_height="42dp" android:layout_columnWeight="1" android:background="@drawable/bg_key" android:text="右"        android:textColor="#E2E8F0" android:textSize="13sp" />
+                <Button android:tag="20" android:layout_width="0dp" android:layout_height="42dp" android:layout_columnWeight="1" android:background="@drawable/bg_key" android:text="下"        android:textColor="#E2E8F0" android:textSize="13sp" />
+                <Button android:tag="88" android:layout_width="0dp" android:layout_height="42dp" android:layout_columnWeight="1" android:background="@drawable/bg_key" android:text="上一个"    android:textColor="#E2E8F0" android:textSize="13sp" />
+                <Button android:tag="87" android:layout_width="0dp" android:layout_height="42dp" android:layout_columnWeight="1" android:background="@drawable/bg_key" android:text="下一个"    android:textColor="#E2E8F0" android:textSize="13sp" />
+                <Button android:tag="82" android:layout_width="0dp" android:layout_height="42dp" android:layout_columnWeight="1" android:background="@drawable/bg_key" android:text="菜单"      android:textColor="#E2E8F0" android:textSize="13sp" />
+                <Button android:tag="25" android:layout_width="0dp" android:layout_height="42dp" android:layout_columnWeight="1" android:background="@drawable/bg_key" android:text="音量 −"    android:textColor="#E2E8F0" android:textSize="13sp" />
+                <Button android:tag="24" android:layout_width="0dp" android:layout_height="42dp" android:layout_columnWeight="1" android:background="@drawable/bg_key" android:text="音量 +"    android:textColor="#E2E8F0" android:textSize="13sp" />
+            </GridLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="电视遥控器的方向键 / 媒体键也能反向操作后台屏"
+                android:textColor="#54637A"
+                android:textSize="11sp" />
+        </LinearLayout>
+
         <!-- 操作 -->
         <LinearLayout
             android:layout_width="match_parent"

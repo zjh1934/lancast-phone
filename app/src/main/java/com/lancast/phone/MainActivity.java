@@ -15,6 +15,7 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -47,6 +48,7 @@ public class MainActivity extends Activity {
     private RadioButton rbApp, rbScreen;
     private CheckBox cbAudio;
     private Button btnStart, btnStop, btnShizuku, btnManual;
+    private View cardKeys;
 
     private ArrayAdapter<String> tvAdapter;
     private AppAdapter appAdapter;
@@ -64,6 +66,7 @@ public class MainActivity extends Activity {
                        ? "" : " · " + i.getStringExtra("detail")));
             btnStart.setEnabled(!CastService.isCasting());
             btnStop.setEnabled(CastService.isCasting());
+            cardKeys.setAlpha(CastService.isCasting() ? 1f : 0.6f);
         }
     };
 
@@ -113,6 +116,7 @@ public class MainActivity extends Activity {
         btnStop = findViewById(R.id.btn_stop);
         btnShizuku = findViewById(R.id.btn_shizuku);
         btnManual = findViewById(R.id.btn_manual);
+        cardKeys = findViewById(R.id.card_keys);
 
         btnStart.setOnClickListener(v -> startCast());
         btnStop.setOnClickListener(v -> startService(new Intent(this, CastService.class)
@@ -126,6 +130,17 @@ public class MainActivity extends Activity {
             Config.saveTv(this, chosenName, chosenIp, chosenCode);
             toast("已设定：" + chosenIp);
         });
+        ViewGroup keyGrid = findViewById(R.id.grid_keys);
+        for (int i = 0; i < keyGrid.getChildCount(); i++) {
+            View v = keyGrid.getChildAt(i);
+            v.setOnClickListener(k -> {
+                Object tag = k.getTag();
+                if (tag == null) return;
+                startService(new Intent(this, CastService.class)
+                        .setAction(CastService.ACTION_KEY)
+                        .putExtra("key", Integer.parseInt(tag.toString())));
+            });
+        }
         etSearch.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             public void onTextChanged(CharSequence s, int a, int b, int c) { appAdapter.filter(s.toString()); }

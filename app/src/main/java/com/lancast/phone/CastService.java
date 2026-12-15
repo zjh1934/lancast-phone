@@ -18,6 +18,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.util.Log;
+import android.view.KeyEvent;
 import android.view.Surface;
 
 import org.json.JSONObject;
@@ -40,6 +41,7 @@ public class CastService extends Service {
     public static final String ACTION_STOP   = "com.lancast.phone.STOP";
     public static final String ACTION_NEXT   = "com.lancast.phone.NEXT";
     public static final String ACTION_STATUS = "com.lancast.phone.STATUS";
+    public static final String ACTION_KEY   = "com.lancast.phone.KEY";
 
     private static volatile CastService sInstance;
     public static boolean isCasting() { CastService s = sInstance; return s != null && s.casting; }
@@ -116,6 +118,7 @@ public class CastService extends Service {
         String a = i.getAction();
         if (ACTION_STOP.equals(a)) { stopCast(true); stopSelf(); return START_NOT_STICKY; }
         if (ACTION_NEXT.equals(a)) { nextApp(); return START_STICKY; }
+        if (ACTION_KEY.equals(a)) { injectKey(i.getIntExtra("key", 0)); return START_STICKY; }
         if (ACTION_SWITCH.equals(a)) {
             doSwitch(i.getStringExtra("pkg"), i.getStringExtra("label"), i.getStringExtra("component"));
             return START_STICKY;
@@ -152,6 +155,8 @@ public class CastService extends Service {
                 doSwitch(p, l, resolveComponent(p));
             } else if ("request_stop".equals(cmd)) {
                 main.post(() -> { stopCast(false); stopSelf(); });
+            } else if ("request_key".equals(cmd)) {
+                injectKey(j.optInt("key", 0));
             }
         }
         @Override public void onGone() {}
@@ -222,6 +227,35 @@ public class CastService extends Service {
         }
     }
 
+    /**
+     * 借鉴 Mika / 虚拟副屏实践的 `input -d N keyevent K`：按键只落到后台虚拟屏。
+     * KEYCODE_HOME 一律不发 —— 后台屏没有桌面，HOME 会作用到主屏，直接打扰用户（Mika 明确记录的坑）。
+     * 失败就明确报错，绝不退回无 -d 的 input（那样会打到主屏）。
+     */
+    private void injectKey(int key) {
+        if (key <= 0 || key == KeyEvent.KEYCODE_HOME) return;
+        if (!casting) { broadcast("提示", "请先开始投屏"); return; }
+        if (!"app".equals(mode) || vscreen == null) {
+            broadcast("提示", "整屏模式请直接在手机上操作");
+            return;
+        }
+        final int displayId = vscreen.id();
+        if (displayId < 0) return;
+        new Thread(() -> {
+            String out = Privilege.exec("input -d " + displayId + " keyevent " + key);
+            boolean ok = out != null && exitCode(out) == 0;
+            if (ok) {
+                String low = out.toLowerCase();
+                ok = !low.contains("unknown option") && !low.contains("unknown command")
+                        && !low.contains("exception") && !low.contains("java.lang.");
+            }
+            if (!ok) {
+                Log.w(TAG, "定向按键注入失败: " + out);
+                main.post(() -> broadcast("遥控失败", "此系统不支持 input -d 定向注入"));
+            }
+        }, "lancast-key").start();
+    }
+
     /** 借鉴虚拟副屏实践：先解析 Activity，再看退出码，最后回读任务栈确认真的落在目标屏 */
     private boolean launchOnDisplay(int id, String pkg, String comp) {
         String component = comp;
@@ -235,10 +269,17 @@ public class CastService extends Service {
             }
         }
         if (component == null || component.isEmpty()) return false;
-        String out = Privilege.exec("am start --display " + id + " --windowingMode 1 -n " + component);
+        // scrcpy Device.startApp 用 FLAG_ACTIVITY_NEW_TASK + ActivityOptions.setLaunchDisplayId；
+        // 再加 MULTIPLE_TASK：若用户正好在主屏用同一个 App，系统会把主屏那个 task 挪到虚拟屏，
+        // 直接打扰前台（Mika 记录的坑）。强制新建 task 才能守住「手机照常用」。
+        String out = Privilege.exec("am start --display " + id + " --windowingMode 1"
+                + " --activity-new-task --activity-multiple-task -n " + component);
         if (out == null || exitCode(out) != 0) {
             Log.w(TAG, "am start 失败: " + out);
-            return false;
+            // 部分 ROM 不认 --activity-multiple-task，退回 NEW_TASK 再试一次
+            out = Privilege.exec("am start --display " + id + " --windowingMode 1"
+                    + " --activity-new-task -n " + component);
+            if (out == null || exitCode(out) != 0) return false;
         }
         // 命令返回 0 不代表落点对：等 UI 落定，再读任务栈归属
         try { Thread.sleep(900); } catch (InterruptedException ignored) {}
@@ -258,15 +299,26 @@ public class CastService extends Service {
         catch (Exception ignored) { return -1; }
     }
 
+    /** 照虚拟副屏实践：am stack list 按 RootTask 分块；退路 dumpsys activity activities 按 displayId=N 分段 */
     private boolean packageOnDisplay(String pkg, int displayId) {
         String s = Privilege.exec("am stack list");
-        if (s != null && s.contains("displayId=" + displayId) && s.contains(pkg + "/")) return true;
+        if (s != null) {
+            String[] blocks = s.split("(?=(RootTask|Stack) id=)");
+            for (String b : blocks) {
+                if (b.contains("displayId=" + displayId) && b.contains(pkg + "/")) return true;
+            }
+            if (s.contains("displayId=" + displayId) && s.contains(pkg + "/")) return true;
+        }
         s = Privilege.exec("dumpsys activity activities");
         if (s == null) return false;
-        // 按 displayId=N 分段，段内 Task{... I=包名/...} 归属该屏
         String[] parts = s.split("displayId=");
         for (String p : parts) {
-            if (p.startsWith(String.valueOf(displayId)) && p.contains("I=" + pkg + "/")) return true;
+            int nl = p.indexOf('\n');
+            String head = (nl < 0 ? p : p.substring(0, nl)).trim();
+            String num = head.split("\\s+")[0];
+            // 必须精确匹配数字，否则 displayId=2 会误命中 20/21 开头的段
+            if (!String.valueOf(displayId).equals(num)) continue;
+            if (p.contains("I=" + pkg + "/") || p.contains(pkg + "/")) return true;
         }
         return false;
     }
@@ -361,6 +413,10 @@ public class CastService extends Service {
     }
 
     private void broadcast(String state, String detail) {
+        if (casting && vscreen != null && "app".equals(mode)) {
+            detail = (detail == null ? "" : detail)
+                    + (vscreen.isShellMode() ? " · 可信后台屏" : " · 公开屏");
+        }
         sendBroadcast(new Intent(ACTION_STATUS).setPackage(getPackageName())
                 .putExtra("state", state).putExtra("detail", detail).putExtra("casting", casting));
     }

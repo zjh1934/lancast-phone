@@ -4,7 +4,7 @@
 
 | 项目 | 许可证 | 借鉴位置 | 用于本项目的哪部分 |
 |---|---|---|---|
-| [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy) (158k★) | Apache-2.0 | `server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java`、`wrappers/DisplayManager.java`、`wrappers/ServiceManager.java` | 虚拟屏隐藏 flag 常量取值、按 SDK 分级组合、`createNewVirtualDisplay` 与 shell 身份建屏架构、码流与控制通道分离 |
+| [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy) (158k★) | Apache-2.0 | `server/.../video/NewDisplayCapture.java`、`device/Device.java`、`wrappers/DisplayManager.java`、`wrappers/ServiceManager.java` | 虚拟屏隐藏 flag 位值与 SDK 分级、`Device.startApp()` 的 `FLAG_ACTIVITY_NEW_TASK` + `ActivityOptions.setLaunchDisplayId`、shell 服务端架构、码流与控制通道分离 |
 | [wangzan101/Mika](https://github.com/wangzan101/Mika) (11.4k★) | Apache-2.0 | `app/src/main/java/com/wangzan101/mika/cap/phone/shell/ShellService.kt` | `displayFlags(sdk, trusted)` 焦点隔离组合、`STEAL_TOP_FOCUS_DISABLED` 需与 `OWN_FOCUS`+`TRUSTED` 同用、`retryWithoutTrust` 仅 SecurityException 降级、反射构造 DisplayManager 而不是 `getSystemService` |
 | [RikkaApps/Shizuku-API](https://github.com/RikkaApps/Shizuku-API) | MIT | `demo`、`api` 模块 | `Shizuku.bindUserService(UserServiceArgs, ServiceConnection)` 官方范式、AIDL `destroy()`、`ShizukuProvider` 声明；不使用已废弃的 `Shizuku.newProcess` |
 | [magicsih/AndroidScreenCaster](https://github.com/magicsih/AndroidScreenCaster) | MIT | 发送端编码与 TCP 分帧 | H.264 Annex B 配置帧（SPS/PPS）重发、长度前缀 TCP 分帧、仅视频最小链路 |
@@ -20,6 +20,9 @@
 5. **不再用已废弃的 `Shizuku.newProcess` 反射兜底**：单一 UserService 通道，失败明确报错。
 6. **启动落点回读校验**：照虚拟副屏实践，`am start --display` 后用 `am stack list` / `dumpsys activity activities` 轮询确认目标包确实落在虚拟屏，而不是只靠 shell 输出里有没有 "error" 猜。
 7. **配置帧重发**：关键帧前重发 SPS/PPS，对齐 Annex B 实践，换台/重连后解码器能立刻起画。
+8. **启动强制新建 task**：照 scrcpy `Device.startApp()` 的 `FLAG_ACTIVITY_NEW_TASK` + 指定 display，再加 `FLAG_ACTIVITY_MULTIPLE_TASK`。若用户恰好在主屏使用同一个 App，系统可能把主屏 task 挪到虚拟屏，直接破坏「手机照常用」——这是 Mika 明确记录的坑。
+9. **定向按键注入**：照 Mika / 虚拟副屏实践的 `input -d <displayId> keyevent <key>`，遥控只作用于后台屏；**禁发 HOME**（后台屏无桌面，HOME 会落到主屏），注入失败也不退回无 `-d` 的 `input`。
+10. **落点回读按 RootTask 分块**：`am stack list` 按 `RootTask`/`Stack id` 分块、`dumpsys activity activities` 按 `displayId=N` 分段，段首数字精确匹配，避免 `displayId=2` 误命中 `20`。
 
 ## 许可证说明
 
