@@ -46,4 +46,7 @@ dependencies {
     // Shizuku：用 shell(UID 2000) 身份在后台虚拟屏上启动/切换应用，主屏完全不受影响
     implementation 'dev.rikka.shizuku:api:13.1.5'
     implementation 'dev.rikka.shizuku:provider:13.1.5'
+    // Android 15(targetSdk35) 起强制 edge-to-edge；用官方 core 的 WindowCompat /
+    // WindowInsetsCompat 处理状态栏、挖孔、手势条与 IME 安全区（Views 体系推荐做法）
+    implementation 'androidx.core:core:1.13.1'
 }

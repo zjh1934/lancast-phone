@@ -1,12 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  2026 Android / M3 Expressive 信息架构：
+  · 根容器不加 padding，背景画到系统栏后面（edge-to-edge，targetSdk35 强制）
+  · header / page_container / nav_bar 由 MainActivity 的 WindowInsetsCompat 精确内缩
+  · 首页只显示当前任务必需信息（hero 状态 + 主操作 + 选应用）；
+    电视配对、投屏方式、画质等低频项折叠进「设置」页（渐进披露）
+  · 底部为 flexible navigation bar：3 个顶层目的地、 filled/outline 图标、56dp active indicator
+-->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0B1220"
+    android:background="@color/surface"
     android:orientation="vertical">
 
-    <!-- 固定头部 -->
+    <!-- 小号 top app bar：滚动态可折叠到状态栏高度；当前为固定 sticky -->
     <LinearLayout
+        android:id="@+id/header"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
@@ -25,19 +35,19 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="幻屏"
-                android:textColor="#F1F5F9"
-                android:textSize="24sp"
+                android:textColor="@color/on_surface"
+                android:textSize="22sp"
                 android:textStyle="bold" />
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="局域网 · 手机控制台 · 中文界面"
-                android:textColor="#64748B"
+                android:text="决定电视放什么"
+                android:textColor="@color/on_surface_variant"
                 android:textSize="11sp" />
         </LinearLayout>
 
         <TextView
-            android:id="@+id/tv_status"
+            android:id="@+id/tv_chip"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_chip"
@@ -46,176 +56,128 @@
             android:paddingTop="7dp"
             android:paddingBottom="7dp"
             android:text="状态：待机"
-            android:textColor="#7DD3FC"
+            android:textColor="@color/secondary"
             android:textSize="11sp" />
     </LinearLayout>
 
-    <!-- 三页内容，各自独立滚动，核心操作不再依赖长页面下拉 -->
     <FrameLayout
         android:id="@+id/page_container"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <!-- 页 1：投屏（核心） -->
+        <!-- ===== 页 0「投屏」：首页，只留当前任务必需信息 ===== -->
         <ScrollView
             android:id="@+id/page_cast"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:fillViewport="true">
+            android:clipToPadding="false">
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:paddingStart="16dp"
                 android:paddingEnd="16dp"
-                android:paddingBottom="12dp">
+                android:paddingBottom="16dp">
 
+                <!-- hero 卡：内容层，视觉权重最高 -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:background="@drawable/bg_card"
+                    android:background="@drawable/bg_hero"
                     android:orientation="vertical"
-                    android:padding="14dp">
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="①  同一 WiFi 下的电视"
-                        android:textColor="#38BDF8"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
-                    <TextView
-                        android:id="@+id/tv_net"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:text="正在搜索局域网电视…"
-                        android:textColor="#94A3B8"
-                        android:textSize="12sp" />
-                    <ListView
-                        android:id="@+id/lv_tv"
-                        android:layout_width="match_parent"
-                        android:layout_height="76dp"
-                        android:layout_marginTop="8dp"
-                        android:background="#0C1626"
-                        android:divider="#1E2C44"
-                        android:dividerHeight="1dp"
-                        android:nestedScrollingEnabled="true" />
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-                        <EditText
-                            android:id="@+id/et_ip"
-                            android:layout_width="0dp"
-                            android:layout_height="42dp"
-                            android:layout_weight="2"
-                            android:background="@android:color/transparent"
-                            android:hint="电视 IP"
-                            android:inputType="text"
-                            android:textColor="#E2E8F0"
-                            android:textColorHint="#54637A"
-                            android:textSize="14sp" />
-                        <EditText
-                            android:id="@+id/et_code"
-                            android:layout_width="0dp"
-                            android:layout_height="42dp"
-                            android:layout_weight="1"
-                            android:background="@android:color/transparent"
-                            android:hint="配对码"
-                            android:inputType="number"
-                            android:maxLength="6"
-                            android:textColor="#FBBF24"
-                            android:textColorHint="#54637A"
-                            android:textSize="14sp" />
-                        <Button
-                            android:id="@+id/btn_manual"
-                            android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:background="@drawable/bg_primary"
-                            android:text="确定"
-                            android:textColor="#04121F"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-                </LinearLayout>
+                    android:padding="20dp">
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:background="@drawable/bg_card"
-                    android:orientation="vertical"
-                    android:padding="14dp">
                     <TextView
+                        android:id="@+id/tv_status"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="②  投屏方式"
-                        android:textColor="#38BDF8"
-                        android:textSize="15sp"
+                        android:text="待机"
+                        android:textColor="@color/on_surface"
+                        android:textSize="32sp"
                         android:textStyle="bold" />
-                    <RadioGroup
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:orientation="vertical">
-                        <RadioButton
-                            android:id="@+id/rb_app"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:checked="true"
-                            android:paddingStart="4dp"
-                            android:text="指定应用后台投屏 · 手机照常用（推荐）"
-                            android:textColor="#E2E8F0"
-                            android:textSize="13sp" />
-                        <RadioButton
-                            android:id="@+id/rb_screen"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:paddingStart="4dp"
-                            android:text="整屏投屏 · 免 Shizuku，投当前屏幕"
-                            android:textColor="#E2E8F0"
-                            android:textSize="13sp" />
-                    </RadioGroup>
+
                     <TextView
-                        android:id="@+id/tv_shizuku"
-                        android:layout_width="match_parent"
+                        android:id="@+id/tv_tv_name"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:textColor="#FBBF24"
-                        android:textSize="12sp" />
-                    <Button
-                        android:id="@+id/btn_shizuku"
-                        android:layout_width="match_parent"
-                        android:layout_height="36dp"
-                        android:layout_marginTop="6dp"
-                        android:background="#1B2A40"
-                        android:text="Shizuku 授权 / 使用说明"
-                        android:textColor="#CBD5E1"
+                        android:layout_marginTop="4dp"
+                        android:text="未连接电视"
+                        android:textColor="@color/secondary"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/tv_app_name"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="未选择应用"
+                        android:textColor="@color/on_surface_variant"
                         android:textSize="13sp" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginTop="16dp"
+                        android:layout_marginBottom="12dp"
+                        android:background="#2A5273" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="手机照常用 · 电视由这块屏决定"
+                        android:textColor="@color/on_surface_variant"
+                        android:textSize="12sp" />
                 </LinearLayout>
 
+                <!-- 主操作：只在首页出现，位于导航条上方的内容区 -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
+                    android:layout_marginTop="14dp"
+                    android:orientation="horizontal">
+                    <Button
+                        android:id="@+id/btn_start"
+                        android:layout_width="0dp"
+                        android:layout_height="52dp"
+                        android:layout_weight="2"
+                        android:background="@drawable/bg_primary"
+                        android:text="开始投屏"
+                        android:textColor="@color/on_primary"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+                    <Button
+                        android:id="@+id/btn_stop"
+                        android:layout_width="0dp"
+                        android:layout_height="52dp"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_stop"
+                        android:text="停止"
+                        android:textColor="@color/on_surface"
+                        android:textSize="16sp" />
+                </LinearLayout>
+
+                <!-- 核心决策：决定电视放什么 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
                     android:background="@drawable/bg_card"
                     android:orientation="vertical"
                     android:padding="14dp">
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="④  投哪个应用"
-                        android:textColor="#38BDF8"
+                        android:text="投哪个应用"
+                        android:textColor="@color/primary"
                         android:textSize="15sp"
                         android:textStyle="bold" />
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="投屏中点列表可随时换台"
-                        android:textColor="#64748B"
+                        android:textColor="@color/on_surface_variant"
                         android:textSize="12sp" />
                     <EditText
                         android:id="@+id/et_search"
@@ -223,111 +185,35 @@
                         android:layout_height="42dp"
                         android:background="@android:color/transparent"
                         android:hint="搜索应用名或包名"
-                        android:textColor="#E2E8F0"
+                        android:textColor="@color/on_surface"
                         android:textColorHint="#54637A"
                         android:textSize="14sp" />
                     <ListView
                         android:id="@+id/lv_apps"
                         android:layout_width="match_parent"
-                        android:layout_height="240dp"
+                        android:layout_height="300dp"
                         android:background="#0C1626"
-                        android:divider="#1E2C44"
+                        android:divider="@color/outline"
                         android:dividerHeight="1dp"
                         android:nestedScrollingEnabled="true" />
                 </LinearLayout>
             </LinearLayout>
         </ScrollView>
 
-        <!-- 页 2：画质 -->
-        <ScrollView
-            android:id="@+id/page_quality"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:visibility="gone">
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_card"
-                    android:orientation="vertical"
-                    android:padding="16dp">
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="③  画质与声音"
-                        android:textColor="#38BDF8"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:text="分辨率 / 帧率 / 码率"
-                        android:textColor="#64748B"
-                        android:textSize="12sp" />
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:orientation="horizontal">
-                        <Spinner android:id="@+id/sp_res" android:layout_width="0dp"
-                            android:layout_height="46dp" android:layout_weight="1" />
-                        <Spinner android:id="@+id/sp_fps" android:layout_width="0dp"
-                            android:layout_height="46dp" android:layout_weight="1" />
-                        <Spinner android:id="@+id/sp_bit" android:layout_width="0dp"
-                            android:layout_height="46dp" android:layout_weight="1" />
-                    </LinearLayout>
-                    <CheckBox
-                        android:id="@+id/cb_audio"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:checked="true"
-                        android:text="同时把应用声音投到电视（需一次录屏授权）"
-                        android:textColor="#CBD5E1"
-                        android:textSize="13sp" />
-                </LinearLayout>
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:background="@drawable/bg_card"
-                    android:orientation="vertical"
-                    android:padding="16dp">
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="怎么选"
-                        android:textColor="#38BDF8"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:text="参数在下次【开始投屏】时生效。默认 720p / 30帧 / 4M 适合多数电视盒子；老电视卡顿就降到 480p 与 2M，画面更稳。部分应用禁止抓取声音时只有画面无声。"
-                        android:textColor="#94A3B8"
-                        android:textSize="13sp"
-                        android:lineSpacingExtra="4dp" />
-                </LinearLayout>
-            </LinearLayout>
-        </ScrollView>
-
-        <!-- 页 3：遥控 -->
+        <!-- ===== 页 1「遥控」：仅在投屏后有用 ===== -->
         <ScrollView
             android:id="@+id/page_remote"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:clipToPadding="false"
             android:visibility="gone">
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="16dp">
                 <LinearLayout
                     android:id="@+id/card_keys"
                     android:layout_width="match_parent"
@@ -338,8 +224,8 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="⑤  后台屏遥控"
-                        android:textColor="#38BDF8"
+                        android:text="后台屏遥控"
+                        android:textColor="@color/primary"
                         android:textSize="15sp"
                         android:textStyle="bold" />
                     <TextView
@@ -347,7 +233,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
                         android:text="按键只作用于电视里那个后台应用，碰不到手机前台（HOME 已禁用）"
-                        android:textColor="#64748B"
+                        android:textColor="@color/on_surface_variant"
                         android:textSize="12sp" />
                     <GridLayout
                         android:id="@+id/grid_keys"
@@ -381,7 +267,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="反向操作"
-                        android:textColor="#38BDF8"
+                        android:textColor="@color/primary"
                         android:textSize="15sp"
                         android:textStyle="bold" />
                     <TextView
@@ -389,86 +275,309 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
                         android:text="电视遥控器的方向键 / 媒体键也能反向操作后台屏；按【菜单】键弹出最近投屏列表，连按两次【返回】停止投屏。通知栏与下拉快捷磁贴支持免开 App 操作。"
-                        android:textColor="#94A3B8"
+                        android:textColor="@color/on_surface_variant"
                         android:textSize="13sp"
+                        android:lineSpacingExtra="4dp" />
+                </LinearLayout>
+            </LinearLayout>
+        </ScrollView>
+
+        <!-- ===== 页 2「设置」：低频配置全部折叠到此（渐进披露） ===== -->
+        <ScrollView
+            android:id="@+id/page_settings"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:visibility="gone">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="16dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="同一 WiFi 下的电视"
+                        android:textColor="@color/primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/tv_net"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="正在搜索局域网电视…"
+                        android:textColor="@color/on_surface_variant"
+                        android:textSize="12sp" />
+                    <ListView
+                        android:id="@+id/lv_tv"
+                        android:layout_width="match_parent"
+                        android:layout_height="76dp"
+                        android:layout_marginTop="8dp"
+                        android:background="#0C1626"
+                        android:divider="@color/outline"
+                        android:dividerHeight="1dp"
+                        android:nestedScrollingEnabled="true" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+                        <EditText
+                            android:id="@+id/et_ip"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_weight="2"
+                            android:background="@android:color/transparent"
+                            android:hint="电视 IP"
+                            android:inputType="text"
+                            android:textColor="@color/on_surface"
+                            android:textColorHint="#54637A"
+                            android:textSize="14sp" />
+                        <EditText
+                            android:id="@+id/etCode"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_weight="1"
+                            android:background="@android:color/transparent"
+                            android:hint="配对码"
+                            android:inputType="number"
+                            android:maxLength="6"
+                            android:textColor="@color/warning"
+                            android:textColorHint="#54637A"
+                            android:textSize="14sp" />
+                        <Button
+                            android:id="@+id/btn_manual"
+                            android:layout_width="wrap_content"
+                            android:layout_height="36dp"
+                            android:background="@drawable/bg_primary"
+                            android:text="确定"
+                            android:textColor="@color/on_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="投屏方式"
+                        android:textColor="@color/primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+                    <RadioGroup
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="vertical">
+                        <RadioButton
+                            android:id="@+id/rb_app"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:checked="true"
+                            android:paddingStart="4dp"
+                            android:text="指定应用后台投屏 · 手机照常用（推荐）"
+                            android:textColor="#E2E8F0"
+                            android:textSize="13sp" />
+                        <RadioButton
+                            android:id="@+id/rb_screen"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:paddingStart="4dp"
+                            android:text="整屏投屏 · 免 Shizuku，投当前屏幕"
+                            android:textColor="#E2E8F0"
+                            android:textSize="13sp" />
+                    </RadioGroup>
+                    <TextView
+                        android:id="@+id/tv_shizuku"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:textColor="@color/warning"
+                        android:textSize="12sp" />
+                    <Button
+                        android:id="@+id/btn_shizuku"
+                        android:layout_width="match_parent"
+                        android:layout_height="36dp"
+                        android:layout_marginTop="6dp"
+                        android:background="#1B2A40"
+                        android:text="Shizuku 授权 / 使用说明"
+                        android:textColor="#CBD5E1"
+                        android:textSize="13sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_card"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="画质与声音"
+                        android:textColor="@color/primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:orientation="horizontal">
+                        <Spinner android:id="@+id/sp_res" android:layout_width="0dp"
+                            android:layout_height="46dp" android:layout_weight="1" />
+                        <Spinner android:id="@+id/sp_fps" android:layout_width="0dp"
+                            android:layout_height="46dp" android:layout_weight="1" />
+                        <Spinner android:id="@+id/sp_bit" android:layout_width="0dp"
+                            android:layout_height="46dp" android:layout_weight="1" />
+                    </LinearLayout>
+                    <CheckBox
+                        android:id="@+id/cb_audio"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:checked="true"
+                        android:text="同时把应用声音投到电视（需一次录屏授权）"
+                        android:textColor="#CBD5E1"
+                        android:textSize="13sp" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="参数在下次【开始投屏】时生效。默认 720p / 30帧 / 4M 适合多数电视盒子；老电视卡顿就降到 480p 与 2M。部分应用禁止抓取声音时只有画面无声。"
+                        android:textColor="@color/on_surface_variant"
+                        android:textSize="12sp"
                         android:lineSpacingExtra="4dp" />
                 </LinearLayout>
             </LinearLayout>
         </ScrollView>
     </FrameLayout>
 
-    <!-- 固定操作栏：任何一页都能随时开始 / 停止 -->
+    <!-- M3 Expressive flexible navigation bar：64dp 级、3 个顶层目的地 -->
     <LinearLayout
+        android:id="@+id/nav_bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#0B1220"
-        android:orientation="horizontal"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:paddingTop="8dp"
-        android:paddingBottom="6dp">
-        <Button
-            android:id="@+id/btn_start"
-            android:layout_width="0dp"
-            android:layout_height="50dp"
-            android:layout_weight="2"
-            android:background="@drawable/bg_primary"
-            android:text="开始投屏"
-            android:textColor="#04121F"
-            android:textSize="16sp"
-            android:textStyle="bold" />
-        <Button
-            android:id="@+id/btn_stop"
-            android:layout_width="0dp"
-            android:layout_height="50dp"
-            android:layout_marginStart="10dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_stop"
-            android:text="停止"
-            android:textColor="#E2E8F0"
-            android:textSize="16sp" />
-    </LinearLayout>
-
-    <!-- 固定底部导航 -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="#0E1828"
+        android:background="@color/surface_container"
         android:orientation="horizontal"
         android:paddingStart="12dp"
         android:paddingEnd="12dp"
         android:paddingTop="6dp"
-        android:paddingBottom="10dp">
-        <Button
-            android:id="@+id/tab_cast"
+        android:paddingBottom="6dp">
+
+        <LinearLayout
+            android:id="@+id/nav_cast"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:background="@drawable/bg_primary"
-            android:text="投屏"
-            android:textColor="#04121F"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-        <Button
-            android:id="@+id/tab_quality"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
+            <FrameLayout
+                android:id="@+id/ind_cast"
+                android:layout_width="56dp"
+                android:layout_height="32dp"
+                android:background="@drawable/bg_nav_indicator">
+                <ImageView
+                    android:id="@+id/icon_cast"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:layout_gravity="center"
+                    android:src="@drawable/ic_cast_filled"
+                    android:tint="@color/secondary" />
+            </FrameLayout>
+            <TextView
+                android:id="@+id/label_cast"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="投屏"
+                android:textColor="@color/secondary"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/nav_remote"
             android:layout_width="0dp"
-            android:layout_height="38dp"
-            android:layout_marginStart="8dp"
+            android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:background="@drawable/bg_key"
-            android:text="画质"
-            android:textColor="#94A3B8"
-            android:textSize="13sp" />
-        <Button
-            android:id="@+id/tab_remote"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
+            <FrameLayout
+                android:id="@+id/ind_remote"
+                android:layout_width="56dp"
+                android:layout_height="32dp"
+                android:background="@android:color/transparent">
+                <ImageView
+                    android:id="@+id/icon_remote"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:layout_gravity="center"
+                    android:src="@drawable/ic_remote_outline"
+                    android:tint="@color/on_surface_variant" />
+            </FrameLayout>
+            <TextView
+                android:id="@+id/label_remote"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="遥控"
+                android:textColor="@color/on_surface_variant"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/nav_settings"
             android:layout_width="0dp"
-            android:layout_height="38dp"
-            android:layout_marginStart="8dp"
+            android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:background="@drawable/bg_key"
-            android:text="遥控"
-            android:textColor="#94A3B8"
-            android:textSize="13sp" />
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
+            <FrameLayout
+                android:id="@+id/ind_settings"
+                android:layout_width="56dp"
+                android:layout_height="32dp"
+                android:background="@android:color/transparent">
+                <ImageView
+                    android:id="@+id/icon_settings"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:layout_gravity="center"
+                    android:src="@drawable/ic_settings_outline"
+                    android:tint="@color/on_surface_variant" />
+            </FrameLayout>
+            <TextView
+                android:id="@+id/label_settings"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="设置"
+                android:textColor="@color/on_surface_variant"
+                android:textSize="12sp" />
+        </LinearLayout>
     </LinearLayout>
 
 </LinearLayout>

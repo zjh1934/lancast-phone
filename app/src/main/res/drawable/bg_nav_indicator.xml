@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- M3 Expressive flexible nav bar：active indicator 56dp 宽 × 32dp 高胶囊 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/secondary_container" />
+    <corners android:radius="16dp" />
+</shape>

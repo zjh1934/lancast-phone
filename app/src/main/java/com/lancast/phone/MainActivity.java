@@ -1,5 +1,10 @@
 package com.lancast.phone;
 
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
@@ -13,7 +18,9 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
+import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.graphics.PorterDuff;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
@@ -21,7 +28,9 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.RadioButton;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -41,15 +50,15 @@ public class MainActivity extends Activity {
     private static final int REQ_PERM = 1002;
     private static final int REQ_SHIZUKU = 1003;
 
-    private TextView tvNet, tvShizuku, tvStatus;
+    private TextView tvNet, tvShizuku, tvStatus, tvChip, tvTvName, tvAppName;
     private EditText etIp, etCode, etSearch;
     private ListView lvTv, lvApps;
     private Spinner spRes, spFps, spBit;
     private RadioButton rbApp, rbScreen;
     private CheckBox cbAudio;
     private Button btnStart, btnStop, btnShizuku, btnManual;
-    private View cardKeys, pageCast, pageQuality, pageRemote;
-    private Button tabCast, tabQuality, tabRemote;
+    private View cardKeys, pageCast, pageRemote, pageSettings;
+    private View navCast, navRemote, navSettings;
 
     private ArrayAdapter<String> tvAdapter;
     private AppAdapter appAdapter;
@@ -62,20 +71,42 @@ public class MainActivity extends Activity {
 
     private final BroadcastReceiver statusReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
-            tvStatus.setText("状态：" + i.getStringExtra("state")
-                    + (i.getStringExtra("detail") == null || i.getStringExtra("detail").isEmpty()
-                       ? "" : " · " + i.getStringExtra("detail")));
-            btnStart.setEnabled(!CastService.isCasting());
-            btnStop.setEnabled(CastService.isCasting());
-            cardKeys.setAlpha(CastService.isCasting() ? 1f : 0.6f);
+            String state = i.getStringExtra("state");
+            String detail = i.getStringExtra("detail");
+            if (state == null) state = "待机";
+            // 视觉层级：hero 只放大状态词；胶囊承载完整但省略过长的细节
+            tvStatus.setText(state);
+            tvChip.setText("状态：" + state
+                    + (detail == null || detail.isEmpty() ? "" : " · " + detail));
+            if (detail != null && detail.contains(" → "))
+                tvAppName.setText("正在投屏：" + detail.split(" → ")[0]);
+            else if ("已停止".equals(state) || "待机".equals(state))
+                tvAppName.setText(chosenApp == null ? "未选择应用" : "已选 " + chosenApp.label);
+            boolean casting = CastService.isCasting();
+            btnStart.setEnabled(!casting);
+            btnStop.setEnabled(casting);
+            btnStart.setAlpha(!casting ? 1f : 0.5f);
+            btnStop.setAlpha(casting ? 1f : 0.5f);
+            cardKeys.setAlpha(casting ? 1f : 0.6f);
+            refreshHero();
         }
     };
 
+    private void refreshHero() {
+        if (chosenName != null && !chosenName.isEmpty()) tvTvName.setText("电视：" + chosenName);
+        else if (chosenIp != null && !chosenIp.isEmpty()) tvTvName.setText("电视：" + chosenIp);
+        else tvTvName.setText("未连接电视");
+    }
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        // Android 15(targetSdk35) 起强制无边框；Android 16 连 opt-out 都移除。
+        // 用官方 WindowCompat 统一各版本表现，再由 setupInsets() 精确避让。
+        WindowCompat.enableEdgeToEdge(getWindow());
         setContentView(R.layout.activity_main);
         mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         bindViews();
+        setupInsets();
         setupSpinners();
         setupLists();
         restore();
@@ -102,6 +133,12 @@ public class MainActivity extends Activity {
         tvNet = findViewById(R.id.tv_net);
         tvShizuku = findViewById(R.id.tv_shizuku);
         tvStatus = findViewById(R.id.tv_status);
+        tvChip = findViewById(R.id.tv_chip);
+        tvTvName = findViewById(R.id.tv_tv_name);
+        tvAppName = findViewById(R.id.tv_app_name);
+        tvChip.setSingleLine(true);
+        tvChip.setEllipsize(TextUtils.TruncateAt.END);
+        tvChip.setMaxWidth(dp(190));
         etIp = findViewById(R.id.et_ip);
         etCode = findViewById(R.id.et_code);
         etSearch = findViewById(R.id.et_search);
@@ -129,6 +166,7 @@ public class MainActivity extends Activity {
             chosenName = "手动电视";
             if (chosenIp.isEmpty()) { toast("请填电视 IP"); return; }
             Config.saveTv(this, chosenName, chosenIp, chosenCode);
+            refreshHero();
             toast("已设定：" + chosenIp);
         });
         ViewGroup keyGrid = findViewById(R.id.grid_keys);
@@ -147,34 +185,89 @@ public class MainActivity extends Activity {
             public void onTextChanged(CharSequence s, int a, int b, int c) { appAdapter.filter(s.toString()); }
             public void afterTextChanged(Editable s) {}
         });
-        setupTabs();
+        setupNavigation();
     }
 
-    /** 小屏不堆长页：核心操作、画质、遥控各占一页，底部操作栏与状态栏常驻 */
-    private void setupTabs() {
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    /**
+     * 2026 规范要点：
+     * · 不给根容器加 padding（背景要画进系统栏区，否则出现一条白/纯色系统栏带）
+     * · header 避让 statusBars + displayCutout（挖孔/灵动岛类区域）
+     * · 内容区左右避让 cutout 与 systemGestures 返回手势区
+     * · nav_bar 的 paddingBottom 吸收 navigationBars / 手势条 / IME，控件不落进手势区
+     * · 滚动内容补底部内边距，避免可点击元素与 home 手势冲突
+     */
+    private void setupInsets() {
+        final View root = findViewById(R.id.root);
+        final View header = findViewById(R.id.header);
+        final View pages = findViewById(R.id.page_container);
+        final View nav = findViewById(R.id.nav_bar);
+        final int p6 = dp(6), p12 = dp(12), p16 = dp(16), p10 = dp(10);
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, ins) -> {
+            Insets bars = ins.getInsets(WindowInsetsCompat.Type.systemBars());
+            Insets cut  = ins.getInsets(WindowInsetsCompat.Type.displayCutout());
+            Insets gest = ins.getInsets(WindowInsetsCompat.Type.systemGestures());
+            Insets ime  = ins.getInsets(WindowInsetsCompat.Type.ime());
+            int top = Math.max(bars.top, cut.top);
+            int left = Math.max(Math.max(bars.left, cut.left), gest.left);
+            int right = Math.max(Math.max(bars.right, cut.right), gest.right);
+            int bottom = Math.max(Math.max(bars.bottom, ime.bottom), gest.bottom);
+            header.setPadding(p16 + left, p16 + top, p16 + right, p10);
+            pages.setPadding(left, 0, right, 0);
+            nav.setPadding(p12, p6, p12, p6 + bottom);
+            int scrollPad = dp(16) + Math.max(gest.bottom, ime.bottom);
+            for (int i = 0; i < pages.getChildCount(); i++) {
+                View p = pages.getChildAt(i);
+                if (p instanceof ScrollView) {
+                    View content = ((ScrollView) p).getChildAt(0);
+                    if (content != null) content.setPadding(content.getPaddingLeft(),
+                            content.getPaddingTop(), content.getPaddingRight(), scrollPad);
+                }
+            }
+            return ins;
+        });
+        ViewCompat.requestApplyInsets(root);
+    }
+
+    /** 3 个顶层目的地：投屏（首页）/ 遥控 / 设置，符合 M3 导航条最少 3 项 */
+    private void setupNavigation() {
         pageCast = findViewById(R.id.page_cast);
-        pageQuality = findViewById(R.id.page_quality);
         pageRemote = findViewById(R.id.page_remote);
-        tabCast = findViewById(R.id.tab_cast);
-        tabQuality = findViewById(R.id.tab_quality);
-        tabRemote = findViewById(R.id.tab_remote);
-        tabCast.setOnClickListener(v -> selectTab(0));
-        tabQuality.setOnClickListener(v -> selectTab(1));
-        tabRemote.setOnClickListener(v -> selectTab(2));
+        pageSettings = findViewById(R.id.page_settings);
+        navCast = findViewById(R.id.nav_cast);
+        navRemote = findViewById(R.id.nav_remote);
+        navSettings = findViewById(R.id.nav_settings);
+        navCast.setOnClickListener(v -> selectTab(0));
+        navRemote.setOnClickListener(v -> selectTab(1));
+        navSettings.setOnClickListener(v -> selectTab(2));
     }
 
     private void selectTab(int idx) {
         pageCast.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
-        pageQuality.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
-        pageRemote.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
-        styleTab(tabCast, idx == 0);
-        styleTab(tabQuality, idx == 1);
-        styleTab(tabRemote, idx == 2);
+        pageRemote.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
+        pageSettings.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
+        styleNav(idx == 0, R.id.ind_cast, R.id.icon_cast, R.id.label_cast,
+                R.drawable.ic_cast_filled, R.drawable.ic_cast_outline);
+        styleNav(idx == 1, R.id.ind_remote, R.id.icon_remote, R.id.label_remote,
+                R.drawable.ic_remote_filled, R.drawable.ic_remote_outline);
+        styleNav(idx == 2, R.id.ind_settings, R.id.icon_settings, R.id.label_settings,
+                R.drawable.ic_settings_filled, R.drawable.ic_settings_outline);
     }
 
-    private void styleTab(Button b, boolean on) {
-        b.setBackgroundResource(on ? R.drawable.bg_primary : R.drawable.bg_key);
-        b.setTextColor(on ? 0xFF04121F : 0xFF94A3B8);
+    /** filled 图标 + 56dp active indicator 只给当前目的地（M3 Expressive） */
+    private void styleNav(boolean on, int indId, int iconId, int labelId,
+                          int filled, int outlined) {
+        View ind = findViewById(indId);
+        ImageView icon = findViewById(iconId);
+        TextView label = findViewById(labelId);
+        ind.setBackgroundResource(on ? R.drawable.bg_nav_indicator
+                : android.R.color.transparent);
+        icon.setImageResource(on ? filled : outlined);
+        icon.setColorFilter(on ? 0xFF7DD3FC : 0xFF94A3B8, PorterDuff.Mode.SRC_IN);
+        label.setTextColor(on ? 0xFF7DD3FC : 0xFF94A3B8);
     }
 
     private void setupSpinners() {
@@ -204,6 +297,7 @@ public class MainActivity extends Activity {
         lvApps.setOnItemClickListener((p, v, pos, id) -> {
             AppEntry e = (AppEntry) appAdapter.getItem(pos);
             chosenApp = e;
+            tvAppName.setText("已选 " + e.label);
             if (CastService.isCasting()) {
                 startService(Starter.switchTo(this, e.pkg, e.label, e.component));
                 toast("电视已切换到 " + e.label);
@@ -226,6 +320,7 @@ public class MainActivity extends Activity {
         cbAudio.setChecked(Config.audio(this));
         if ("screen".equals(Config.mode(this))) rbScreen.setChecked(true);
         else rbApp.setChecked(true);
+        refreshHero();
     }
 
     private void loadApps() {
@@ -242,10 +337,7 @@ public class MainActivity extends Activity {
             }
             final Collator cmp = Collator.getInstance(Locale.CHINA);
             Collections.sort(list, (a, b) -> cmp.compare(a.label, b.label));
-            runOnUiThread(() -> {
-                appAdapter.setAll(list);
-                tvStatus.setText("已找到 " + list.size() + " 个可投屏应用");
-            });
+            runOnUiThread(() -> appAdapter.setAll(list));
         }, "lancast-apps").start();
     }
 
@@ -262,6 +354,7 @@ public class MainActivity extends Activity {
                 chosenIp = ip; chosenCode = code; chosenName = name;
                 etIp.setText(ip); etCode.setText(code);
                 Config.saveTv(this, name, ip, code);
+                refreshHero();
             }
         });
     }
@@ -333,7 +426,8 @@ public class MainActivity extends Activity {
         if (pendingStart == null) return;
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(pendingStart);
         else startService(pendingStart);
-        tvStatus.setText("状态：正在连接电视…");
+        tvStatus.setText("正在连接");
+        tvChip.setText("状态：正在连接电视…");
         pendingStart = null;
     }
 
@@ -365,8 +459,12 @@ public class MainActivity extends Activity {
             registerReceiver(statusReceiver, new IntentFilter(CastService.ACTION_STATUS),
                     Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(statusReceiver, new IntentFilter(CastService.ACTION_STATUS));
-        btnStart.setEnabled(!CastService.isCasting());
-        btnStop.setEnabled(CastService.isCasting());
+        boolean casting = CastService.isCasting();
+        btnStart.setEnabled(!casting);
+        btnStop.setEnabled(casting);
+        btnStart.setAlpha(!casting ? 1f : 0.5f);
+        btnStop.setAlpha(casting ? 1f : 0.5f);
+        cardKeys.setAlpha(casting ? 1f : 0.6f);
     }
 
     @Override protected void onPause() {
