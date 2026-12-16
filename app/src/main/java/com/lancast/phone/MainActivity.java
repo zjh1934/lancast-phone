@@ -48,7 +48,8 @@ public class MainActivity extends Activity {
     private RadioButton rbApp, rbScreen;
     private CheckBox cbAudio;
     private Button btnStart, btnStop, btnShizuku, btnManual;
-    private View cardKeys;
+    private View cardKeys, pageCast, pageQuality, pageRemote;
+    private Button tabCast, tabQuality, tabRemote;
 
     private ArrayAdapter<String> tvAdapter;
     private AppAdapter appAdapter;
@@ -146,6 +147,34 @@ public class MainActivity extends Activity {
             public void onTextChanged(CharSequence s, int a, int b, int c) { appAdapter.filter(s.toString()); }
             public void afterTextChanged(Editable s) {}
         });
+        setupTabs();
+    }
+
+    /** 小屏不堆长页：核心操作、画质、遥控各占一页，底部操作栏与状态栏常驻 */
+    private void setupTabs() {
+        pageCast = findViewById(R.id.page_cast);
+        pageQuality = findViewById(R.id.page_quality);
+        pageRemote = findViewById(R.id.page_remote);
+        tabCast = findViewById(R.id.tab_cast);
+        tabQuality = findViewById(R.id.tab_quality);
+        tabRemote = findViewById(R.id.tab_remote);
+        tabCast.setOnClickListener(v -> selectTab(0));
+        tabQuality.setOnClickListener(v -> selectTab(1));
+        tabRemote.setOnClickListener(v -> selectTab(2));
+    }
+
+    private void selectTab(int idx) {
+        pageCast.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
+        pageQuality.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
+        pageRemote.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
+        styleTab(tabCast, idx == 0);
+        styleTab(tabQuality, idx == 1);
+        styleTab(tabRemote, idx == 2);
+    }
+
+    private void styleTab(Button b, boolean on) {
+        b.setBackgroundResource(on ? R.drawable.bg_primary : R.drawable.bg_key);
+        b.setTextColor(on ? 0xFF04121F : 0xFF94A3B8);
     }
 
     private void setupSpinners() {
