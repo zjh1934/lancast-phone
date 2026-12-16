@@ -101,8 +101,11 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         // Android 15(targetSdk35) 起强制无边框；Android 16 连 opt-out 都移除。
-        // 用官方 WindowCompat 统一各版本表现，再由 setupInsets() 精确避让。
-        WindowCompat.enableEdgeToEdge(getWindow());
+        // Views 体系用 WindowCompat.setDecorFitsSystemWindows(..., false) 统一各版本表现
+        // （enableEdgeToEdge() 属于 androidx.activity，不引额外依赖），再由 setupInsets() 精确避让。
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        getWindow().setStatusBarColor(0x00000000);
+        getWindow().setNavigationBarColor(0x00000000);
         setContentView(R.layout.activity_main);
         mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         bindViews();
@@ -203,7 +206,7 @@ public class MainActivity extends Activity {
     private void setupInsets() {
         final View root = findViewById(R.id.root);
         final View header = findViewById(R.id.header);
-        final View pages = findViewById(R.id.page_container);
+        final ViewGroup pages = findViewById(R.id.page_container);
         final View nav = findViewById(R.id.nav_bar);
         final int p6 = dp(6), p12 = dp(12), p16 = dp(16), p10 = dp(10);
         ViewCompat.setOnApplyWindowInsetsListener(root, (v, ins) -> {
