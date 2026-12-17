@@ -42,6 +42,13 @@ android {
     }
 }
 
+// GitHub 共享 runner 的出口 IP 常被 Maven Central 限流（429），而 jsr305 只是
+// 传递进来的编译期注解库，运行时完全用不到。排除后 Gradle 不再去 GET 那个 pom，
+// 避免"依赖解析被限流"伪装成构建失败（见 THIRD_PARTY / 工程文件 W11）。
+configurations.configureEach {
+    exclude group: 'com.google.code.findbugs', module: 'jsr305'
+}
+
 dependencies {
     // Shizuku：用 shell(UID 2000) 身份在后台虚拟屏上启动/切换应用，主屏完全不受影响
     implementation 'dev.rikka.shizuku:api:13.1.5'

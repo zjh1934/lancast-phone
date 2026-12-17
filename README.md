@@ -81,7 +81,7 @@ Shizuku 官方介绍里明确写过传统做法的缺点："其中每个『执�
 - 控制消息补齐 `TYPE_INJECT_TOUCH` / `TYPE_INJECT_KEYCODE` 的解码与定长字段往返校验（31 字节 / 13 字节，对齐 `control_msg.c`）
 - 只对「后台虚拟屏」方式生效；单应用共享方式被系统框锁定，明确提示"请直接在手机上操作该应用"
 
-**构建容错**：GitHub 共享 runner 常被 Maven Central `429 Too Many Requests` 限流。1.6 起 `gradle.properties` 设 Gradle 内部退避（10 次、初始 500ms），workflow 只在日志命中限流特征时条件重试并退避；真实编译错误立即失败、不重试。网络抖动不再需要重推代码。
+**构建容错**：GitHub 共享 runner 常被 Maven Central `429 Too Many Requests` 限流，而 `jsr305-3.0.2.pom` 是 Shizuku/androidx 传递进来的编译期注解库、运行时用不到。1.6 在 `app/build.gradle` 用 `configurations.configureEach { exclude ... }` 直接不解析它，并在 `gradle.properties` 设 Gradle 内部退避（10 次、初始 500ms）；workflow 只在日志命中限流特征时条件重试并退避，真实编译错误立即失败、不重试。环境抖动不再伪装成代码错误，也不需要重推代码。
 
 ## 链路模仿测试
 
