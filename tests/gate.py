@@ -321,6 +321,7 @@ def harness_gate():
                        capture_output=True, text=True)
     tail = "\n".join(r.stdout.splitlines()[-8:])
     print(tail)
+    if r.returncode != 0: print("harness stderr:", r.stderr[-2000:])
     check("端到端链路 harness", r.returncode == 0)
 
 
