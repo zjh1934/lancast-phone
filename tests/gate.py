@@ -265,13 +265,13 @@ def feature_gate():
     le = txt(ph + "/app/src/main/java/com/lancast/phone/LogExport.java")
     check("六步状态快照落盘并被导出", "LinkStatus.exportBlock" in le
           and svc.count("LinkStatus.mark") >= 6 and "三、链路状态快照" in le)
-    check("失败建议可操作", "切回单应用共享" in svc and "拉取电视日志" in svc)
+    check("失败建议可操作", "单应用共享投屏" in svc and "拉取电视日志" in svc)
     check("码流中断分类（刚上屏就断 ≠ 检查 WiFi）",
-          "streamBroken(IOException" in svc and "画面刚上屏就断了" in svc)
+          "streamBroken(IOException" in svc and "视频写入失败" in svc and "自动" in svc)
     check("协议文案随协商版本", '"控制协议 v" + tvV' in svc)
     ma = txt(ph + "/app/src/main/java/com/lancast/phone/MainActivity.java")
-    check("app 模式 API>=35 主动降级", "SDK_INT >= 35" in ma
-          and "改用单应用共享并投屏" in ma and "applyMode(\"share\")" in ma)
+    check("app 模式按能力裁剪而非白点", "Capability.backgroundDisplayLikely" in ma
+          and "rb_app" in ma and "modes()" in ma)
     check("遥控页未投屏有反馈且不刷屏",
           "lastTouchHintAt" in ma and "hintNotCasting" in svc and "setRemoteEnabled" in ma)
     for r, pkg_ in ((ph, "com/lancast/phone"), (tv, "com/lancast/tv")):
@@ -280,10 +280,38 @@ def feature_gate():
               "(?<![0-9])" not in rt and "配对码|配对" in rt and "replaceAll" in rt)
     check("电视端连上就自动回传（不必找按钮）",
           "void onHelloOk()" in tcs and "autoPushLogs()" in tsv and "autoLogSent" in tsv)
-    check("电视端返回键真的能退出", "finish()" in tma
-          and "连按两次【返回】退出应用" in tma and "退出应用（选中按确认" in tma)
+    check("电视端返回键用确认对话框（对齐电视导览规范）",
+          "AlertDialog" in tma and "退出幻屏？" in tma
+          and "是，退出" in tma and "lastBackMs" not in tma)
     check("解码器异常也进日志", "视频解码器启动失败" in
           txt(tv + "/app/src/main/java/com/lancast/tv/Decoder.java"))
+
+    # ---- 1.9：决策前查资料 → 对齐实现骨架与官方规范 → 反推产品决策 ----
+    check("Capability 能力探测存在",
+          os.path.exists(ph + "/app/src/main/java/com/lancast/phone/Capability.java")
+          and "Capability.backgroundDisplayLikely" in ma
+          and "rb_app" in ma)
+    check("显式状态机（对齐 AsyncProcessor/TerminationListener）",
+          os.path.exists(ph + "/app/src/main/java/com/lancast/phone/CastState.java")
+          and svc.count("CastState.transition") >= 5)
+    check("M3 确定性进度条", 'android:id="@+id/pb_link"' in lay
+          and "progressBarStyleHorizontal" in lay and "CastState.progress" in ma)
+    check("可操作错误三段（观察/下一步/帮助）",
+          all(k in txt(ph + "/app/src/main/java/com/lancast/phone/CastState.java")
+              for k in ("观察到：", "下一步：", "需要帮助："))
+          and "CastState.exportBlock" in le and "导出全部日志" in svc)
+    check("只换下游视频 socket 自动恢复（对齐 resetVideo）",
+          "openVideoSocket" in svc and "setSoTimeout" in svc
+          and "rebuildVideo" in svc and "reset_decoder" in svc)
+    check("电视端解码异常主动请求恢复", "onFatal" in
+          txt(tv + "/app/src/main/java/com/lancast/tv/Decoder.java")
+          and '"reset_video"' in tsv)
+    check("未知命令即协议错（对齐 ControlProtocolException）",
+          'RuntimeLog.e("PROTO"' in tsv and 'protocol\\\":true' in tsv
+          and 'RuntimeLog.e("PROTO"' in tcs)
+    refdir = os.path.join(os.path.dirname(PHONE), "_ref/scrcpy")
+    check("本地有 scrcpy 真源码可核对",
+          os.path.isdir(refdir) and len(glob.glob(refdir + "/*.java")) >= 8)
 
 
 def harness_gate():

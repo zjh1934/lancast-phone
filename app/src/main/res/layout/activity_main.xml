@@ -181,6 +181,17 @@
                         android:textColor="@color/primary"
                         android:textSize="15sp"
                         android:textStyle="bold" />
+                    <!-- M3 确定性线性进度：六步连接过程不再靠六行文字往下拉 -->
+                    <ProgressBar
+                        android:id="@+id/pb_link"
+                        style="?android:attr/progressBarStyleHorizontal"
+                        android:layout_width="match_parent"
+                        android:layout_height="6dp"
+                        android:layout_marginTop="8dp"
+                        android:max="100"
+                        android:progress="0"
+                        android:progressTint="@color/primary"
+                        android:progressBackgroundTint="#24344A" />
                     <TextView
                         android:id="@+id/tv_link"
                         android:layout_width="match_parent"

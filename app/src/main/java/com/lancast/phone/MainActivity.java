@@ -26,6 +26,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.ProgressBar;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -177,6 +178,11 @@ public class MainActivity extends Activity {
         btnManual = findViewById(R.id.btn_manual);
         cardKeys = findViewById(R.id.card_keys);
         tvLogInfo = findViewById(R.id.tv_log_info);
+        RadioButton rbAppV = findViewById(R.id.rb_app);
+        if (rbAppV != null) rbAppV.setVisibility(Capability.backgroundDisplayLikely()
+                ? View.VISIBLE : View.GONE);
+        RuntimeLog.event("CAP", "后台虚拟屏可用性=" + Capability.backgroundDisplayLikely()
+                + " | " + Capability.reason());
         tvLink = findViewById(R.id.tv_link);
         btnLinkFix = findViewById(R.id.btn_link_fix);
         btnLinkFix.setOnClickListener(v -> onLinkFix());
@@ -346,13 +352,18 @@ public class MainActivity extends Activity {
         label.setTextColor(on ? 0xFF7DD3FC : 0xFF94A3B8);
     }
 
-    private static final String[] MODES = {"share", "app", "screen"};
     private static final String[] MODE_LABEL = {
         "单应用共享投屏 · 免 Shizuku", "后台虚拟屏 · 需 Shizuku", "整屏投屏 · 投当前主屏"};
     private static final String[] MODE_HINT = {
         "共享某个应用窗口，手机前台照常用别的软件",
-        "shell 可信虚拟屏，代码内随时换应用（部分 Android 15 版本不支持）",
+        "shell 可信虚拟屏，代码内随时换应用",
         "投整个主屏，手机操作会同步到电视"};
+    /** 按 Capability 裁剪：本系统给不了的能力不出现在选项里（依据 scrcpy issue 与真机日志）。 */
+    private String[] modes() {
+        return Capability.backgroundDisplayLikely()
+                ? new String[]{"share", "app", "screen"}
+                : new String[]{"share", "screen"};
+    }
 
     private String currentMode() {
         if (rbShare != null && rbShare.isChecked()) return "share";
@@ -361,7 +372,14 @@ public class MainActivity extends Activity {
     }
 
     private int modeIdx(String m) {
-        for (int i = 0; i < MODES.length; i++) if (MODES[i].equals(m)) return i;
+        String[] ms = modes();
+        for (int i = 0; i < ms.length; i++) if (ms[i].equals(m)) return i;
+        return 0;
+    }
+
+    private int labelIdx(String m) {
+        String[] all = {"share", "app", "screen"};
+        for (int i = 0; i < all.length; i++) if (all[i].equals(m)) return i;
         return 0;
     }
 
@@ -370,16 +388,17 @@ public class MainActivity extends Activity {
         rbShare.setChecked(i == 0);
         rbApp.setChecked(i == 1);
         rbScreen.setChecked(i == 2);
-        tvMode.setText(MODE_LABEL[i]);
-        tvChain.setText("链路：" + MODE_HINT[i]);
+        tvMode.setText(MODE_LABEL[labelIdx(m)]);
+        tvChain.setText("链路：" + MODE_HINT[labelIdx(m)]);
     }
 
     private void cycleMode() {
-        int next = (modeIdx(currentMode()) + 1) % MODES.length;
-        applyMode(MODES[next]);
+        String[] ms = modes();
+        int next = (modeIdx(currentMode()) + 1) % ms.length;
+        applyMode(ms[next]);
         Config.saveSettings(this, spRes.getSelectedItemPosition(), spFps.getSelectedItemPosition(),
-                spBit.getSelectedItemPosition(), cbAudio.isChecked(), MODES[next]);
-        toast("已切到：" + MODE_LABEL[next]);
+                spBit.getSelectedItemPosition(), cbAudio.isChecked(), ms[next]);
+        toast("已切到：" + MODE_LABEL[labelIdx(ms[next])]);
     }
 
     private void setupSpinners() {
@@ -432,7 +451,14 @@ public class MainActivity extends Activity {
         spFps.setSelection(Config.fpsIndex(this));
         spBit.setSelection(Config.bitIndex(this));
         cbAudio.setChecked(Config.audio(this));
-        applyMode(Config.mode(this));
+        String savedMode = Config.mode(this);
+        if ("app".equals(savedMode) && !Capability.backgroundDisplayLikely()) {
+            savedMode = "share";
+            Config.saveSettings(this, spRes.getSelectedItemPosition(),
+                    spFps.getSelectedItemPosition(), spBit.getSelectedItemPosition(),
+                    cbAudio.isChecked(), "share");
+        }
+        applyMode(savedMode);
         refreshHero();
         String st = Config.lastState(this), dt = Config.lastDetail(this);
         tvStatus.setText(st);
@@ -528,12 +554,11 @@ public class MainActivity extends Activity {
             return;
         }
         final String startHost = host, startCode = code;
-        if ("app".equals(mode) && Build.VERSION.SDK_INT >= 35) {
+        if ("app".equals(mode) && !Capability.backgroundDisplayLikely()) {
             new AlertDialog.Builder(this)
                     .setTitle("这个模式在当前系统用不了")
-                    .setMessage("日志里连续出现「只拿到不可信公开屏」的根因：Android 15 起系统收回了 shell 创建可信虚拟屏的权限，本机 Android "
-                            + Build.VERSION.RELEASE + " / API " + Build.VERSION.SDK_INT
-                            + "，Shizuku 授权也补不回来。\n\n【单应用共享投屏】是系统正规入口，免 Shizuku、手机前台照常用，能直接投到电视。")
+                    .setMessage(Capability.reason()
+                            + "。\n\n【单应用共享投屏】是系统正规入口，免 Shizuku、手机前台照常用，能直接投到电视。")
                     .setPositiveButton("改用单应用共享并投屏", (d, w) -> {
                         RuntimeLog.event("UI", "app 模式在 API>=35 被拦截，自动降级 share");
                         applyMode("share");
@@ -605,8 +630,10 @@ public class MainActivity extends Activity {
     /** 连接状态卡：六步结果 + 失败原因 + 可点的下一步动作（W5 状态可回读）。 */
     private void refreshLink() {
         if (tvLink == null) return;
-        tvLink.setText(LinkStatus.snapshot(this));
-        String ad = LinkStatus.result(this)[1];
+        tvLink.setText(CastState.summary(this));
+        ProgressBar pb = findViewById(R.id.pb_link);
+        if (pb != null) pb.setProgress(Math.round(CastState.progress() * 100));
+        String ad = CastState.userMessage()[1];
         if (ad.isEmpty()) { btnLinkFix.setVisibility(View.GONE); return; }
         btnLinkFix.setVisibility(View.VISIBLE);
         if (ad.contains("切回单应用共享")) btnLinkFix.setText("一键修复：切回单应用共享");
@@ -615,7 +642,7 @@ public class MainActivity extends Activity {
     }
 
     private void onLinkFix() {
-        String ad = LinkStatus.result(this)[1];
+        String ad = CastState.userMessage()[1];
         RuntimeLog.event("UI", "点击状态卡修复按钮 advice=" + ad);
         if (ad.contains("切回单应用共享")) {
             applyMode("share");

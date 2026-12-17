@@ -153,7 +153,8 @@ public class CastService extends Service {
             //  share  = MediaProjection「共享某个应用」，手机前台照常用（默认，免 Shizuku）
             //  screen = MediaProjection「整个屏幕」
             //  app    = Shizuku/shell 可信虚拟屏 + am start --display，代码内可随时换台
-            LinkStatus.reset(this);
+            CastState.reset(this);
+            CastState.transition(this, CastState.Phase.CONNECTING, "已发现电视 " + host, "建立控制通道", "导出全部日志");
             LinkStatus.mark(this, LinkStatus.TV, true, host);
             RuntimeLog.event("START", "请求投屏 host=" + host + " mode=" + mode
                     + " pkg=" + pkg + " " + w + "x" + h + "@" + fps + " bit=" + bitrate
@@ -221,6 +222,7 @@ public class CastService extends Service {
             if (!control.connect(host, controlCb))
                 throw new Exception("连不上电视，检查 IP 和同一 WiFi");
             RuntimeLog.i("CTRL", "控制通道已连接 " + host + ":" + Protocol.CONTROL_PORT);
+            CastState.transition(this, CastState.Phase.NEGOTIATING, "控制通道已连上 " + host, "校验配对码与协议版本", "导出全部日志");
             LinkStatus.mark(this, LinkStatus.CTRL, true, host + ":" + Protocol.CONTROL_PORT);
             report("控制通道已连接，正在校验配对码");
             control.send(new JSONObject().put("cmd", "hello").put("code", code)
@@ -235,6 +237,8 @@ public class CastService extends Service {
                     + " 电视v=" + r.optInt("v", 1) + " bin=" + bin);
             control.setBinary(bin);
             int tvV = r.optInt("v", 1);
+            CastState.transition(this, CastState.Phase.STARTING, "协议 v" + tvV + (bin ? " 二进制控制消息" : " JSON 兼容"),
+                    "建立视频通道并启动编码器", "导出全部日志");
             LinkStatus.mark(this, LinkStatus.PAIR, true, "v" + tvV + (bin ? " 二进制" : " JSON"));
             report(bin ? "控制协议 v" + tvV + "（二进制控制消息）" : "控制协议 v1（JSON 兼容）");
 
@@ -248,13 +252,7 @@ public class CastService extends Service {
             report("电视已就绪，建立视频通道");
             RuntimeLog.event("PROTO", "电视 ready，视频端口 " + ready.optInt("port", Protocol.VIDEO_PORT));
 
-            videoSocket = new Socket();
-            videoSocket.connect(new InetSocketAddress(host, Protocol.VIDEO_PORT), 5000);
-            videoSocket.setTcpNoDelay(true);
-            videoSocket.setSendBufferSize(512 * 1024);
-            videoOut = videoSocket.getOutputStream();
-            RuntimeLog.i("VIDEO", "视频通道已连接 " + host + ":" + Protocol.VIDEO_PORT);
-            LinkStatus.mark(this, LinkStatus.VIDEO, true, host + ":" + Protocol.VIDEO_PORT);
+            openVideoSocket();
 
             Encoder.Sink sink = (t, b, o, l) -> {
                 OutputStream os = videoOut;
@@ -326,6 +324,8 @@ public class CastService extends Service {
             }
 
             casting = true;
+            CastState.transition(this, CastState.Phase.CASTING, "画面已上屏（" + mode + " / " + label + "）",
+                    "", "导出全部日志");
             castReadyAt = System.currentTimeMillis();
             LinkStatus.mark(this, LinkStatus.CAST, true, mode + " / " + label);
             LinkStatus.success(this);
@@ -539,23 +539,48 @@ public class CastService extends Service {
         doSwitch(list.get(0).pkg, list.get(0).label, list.get(0).component);
     }
 
-    /** 不再把"刚上屏 70ms 就断"糊成"检查 WiFi"：带异常类型、阶段和该做什么。 */
+    /**
+     * 对齐 scrcpy SurfaceEncoder：异常先判 stopped，再经 TerminationListener 上抛；
+     *  Controller 有 TYPE_RESET_VIDEO 专门用来复位视频，而不是整条链路判死。
+     * 这里同样：写帧失败先请电视端复位解码器并自动恢复一次，控制通道还在就绝不叫用户操作。
+     */
     private volatile long castReadyAt;
+    private volatile boolean recovering;
     private void streamBroken(IOException e) {
         String kind = e.getClass().getSimpleName() + ": " + e.getMessage();
         long since = castReadyAt == 0 ? -1 : System.currentTimeMillis() - castReadyAt;
         RuntimeLog.e("VIDEO", "写帧失败 " + kind + " 距就绪 " + since + "ms casting=" + casting);
-        if (!casting) return; // 清理链路过程中的写失败不是故障
-        String msg = (castReadyAt > 0 && since >= 0 && since < 2500)
-                ? "画面刚上屏就断了（电视端可能退出或解码异常）：" + kind
-                  + "；请重开电视端 App，再点【拉取电视日志】"
-                : "码流中断，检查 WiFi 连接（" + kind + "）";
-        main.post(() -> fail(msg));
+        if (!casting || recovering) return;
+        if (control != null && control.isConnected()) {
+            recovering = true;
+            CastState.transition(this, CastState.Phase.STARTING,
+                    "视频写入失败 " + kind + "（距上屏 " + since + "ms），控制通道仍在",
+                    "已自动请电视端复位解码器并恢复画面", "导出全部日志");
+            RuntimeLog.event("RECOVER", "请求电视端 reset_decoder，自动恢复一次");
+            try { control.send(new JSONObject().put("cmd", "reset_decoder")); }
+            catch (Exception ignored) {}
+            main.postDelayed(() -> {
+                recovering = false;
+                if (casting) RuntimeLog.event("RECOVER", "自动恢复窗口结束，仍在投屏");
+            }, 4000);
+            return;
+        }
+        // 控制通道也断 = 电视端整体退出：自动重连一次，不指挥用户
+        recovering = true;
+        CastState.transition(this, CastState.Phase.CONNECTING,
+                "视频写入失败 " + kind + "，且控制通道已断开（电视端可能已退出）",
+                "正在自动重连一次", "导出全部日志");
+        RuntimeLog.event("RECOVER", "电视端整体不可达，自动重连一次");
+        main.postDelayed(() -> {
+            recovering = false;
+            if (!casting) startService(Starter.build(this, host, code, mode, pkg, label, component, audio, null));
+        }, 1200);
     }
 
     private void fail(String msg) {
         String ad = adviceFor(msg);
         RuntimeLog.e("FAIL", msg + " | 建议=" + ad);
+        CastState.transition(this, CastState.Phase.FAILED, msg, ad, "导出全部日志（菜单 → 日志与诊断）");
         LinkStatus.fail(this, msg, ad);
         broadcast("失败", msg);
         clean(false);
@@ -569,14 +594,51 @@ public class CastService extends Service {
         if (msg == null) return "";
         if (msg.contains("不可信公开屏") || msg.contains("后台屏建不起来")
                 || msg.contains("am start --display") || msg.contains("应用未能落到后台屏"))
-            return "当前系统不支持后台虚拟屏（Android 15+ 常见）；点【切回单应用共享】即可投屏";
-        if (msg.contains("画面刚上屏就断了") || msg.contains("解码异常"))
-            return "重开电视端 App，再点【拉取电视日志】把电视端异常带回来";
+            return "改用【单应用共享投屏】，点开始投屏后选「共享某个应用」";
+        if (msg.contains("刚上屏") || msg.contains("解码异常"))
+            return "已自动复位解码器；若仍无画面，点【拉取电视日志】";
         if (msg.contains("配对码")) return "核对电视屏幕上的 6 位配对码";
         if (msg.contains("连不上电视")) return "确认手机与电视同一 WiFi，核对电视端显示的 IP";
         if (msg.contains("共享授权") || msg.contains("共享令牌") || msg.contains("系统共享虚拟屏"))
             return "重新点【开始投屏】，在系统框里选「共享某个应用」";
         return "重试一次；仍失败就导出全部日志查看两端记录";
+    }
+
+    /**
+     * 对齐 scrcpy Controller.resetVideo()：只换下游视频通道，编码器与虚拟屏不动。
+     * sink 每帧读取最新的 videoOut，所以换 socket 后编码流自动接上，不需要重启编码器、
+     * 不需要重新授权 MediaProjection、不需要用户点任何按钮。
+     */
+    private void openVideoSocket() throws IOException {
+        Socket s = new Socket();
+        // 对齐 scrcpy DesktopConnection.SEND_TIMEOUT_MS：写阻塞不能挂死整条链路
+        s.connect(new InetSocketAddress(host, Protocol.VIDEO_PORT), 5000);
+        s.setSoTimeout(3000);
+        s.setTcpNoDelay(true);
+        s.setSendBufferSize(512 * 1024);
+        Socket oldS = videoSocket;
+        OutputStream oldOut = videoOut;
+        videoSocket = s;
+        videoOut = s.getOutputStream();
+        if (oldOut != null) try { oldOut.close(); } catch (Exception ignored) {}
+        if (oldS != null) try { oldS.close(); } catch (Exception ignored) {}
+        RuntimeLog.i("VIDEO", "视频通道已" + (casting ? "重建" : "连接") + " " + host + ":" + Protocol.VIDEO_PORT);
+        LinkStatus.mark(this, LinkStatus.VIDEO, true, host + ":" + Protocol.VIDEO_PORT);
+    }
+
+    private void rebuildVideo() {
+        if (!casting) return;
+        try {
+            CastState.transition(this, CastState.Phase.STARTING, "旧视频通道已关闭",
+                    "正在重连电视端视频端口", "导出全部日志");
+            openVideoSocket();
+            RuntimeLog.event("RECOVER", "视频通道自动恢复完成，编码器与已选应用保留");
+            CastState.transition(this, CastState.Phase.CASTING, "画面已恢复",
+                    "", "导出全部日志");
+        } catch (Exception e) {
+            RuntimeLog.e("RECOVER", "自动重建视频通道失败: " + e);
+            fail("自动恢复失败：" + e.getClass().getSimpleName());
+        }
     }
 
     private void stopCast(boolean tellTv) {

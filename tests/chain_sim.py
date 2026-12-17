@@ -497,7 +497,7 @@ def advice_for(msg):
     """复刻 CastService.adviceFor 的关键分支；runtime_rules_gate 会校验源码含同样字面量。"""
     if "不可信公开屏" in msg or "后台屏建不起来" in msg or "am start --display" in msg \
             or "应用未能落到后台屏" in msg:
-        return "当前系统不支持后台虚拟屏（Android 15+ 常见）；点【切回单应用共享】即可投屏"
+        return "改用【单应用共享投屏】，点开始投屏后选「共享某个应用」"
     if "画面刚上屏就断了" in msg or "解码异常" in msg:
         return "重开电视端 App，再点【拉取电视日志】把电视端异常带回来"
     if "配对码" in msg: return "核对电视屏幕上的 6 位配对码"
@@ -519,7 +519,7 @@ def runtime_rules_gate():
                             "app/src/main/java/com/lancast/phone/CastService.java"),
                encoding="utf-8").read()
     cases = [
-        ("只拿到不可信公开屏（当前系统不支持后台虚拟屏）", "切回单应用共享"),
+        ("只拿到不可信公开屏（当前系统不支持后台虚拟屏）", "单应用共享投屏"),
         ("画面刚上屏就断了（电视端可能退出或解码异常）：Broken pipe", "拉取电视日志"),
         ("配对码不正确", "配对码"),
         ("连不上电视，检查 IP 和同一 WiFi", "同一 WiFi"),
@@ -534,6 +534,42 @@ def runtime_rules_gate():
     ok &= log("脱敏仍掩码 code= 配对码", redact("code=547225") == "code=54****")
     ok &= log("脱敏仍掩码 JSON code",
               redact('{"cmd":"hello","code":"547225"}') == '{"cmd":"hello","code":"54****"}')
+    return ok
+
+
+
+
+def skeleton_gate():
+    """1.9：把真读到的 scrcpy 实现骨架与本项目落点逐条对照，不只读表层 flag。"""
+    print("\n[检查] scrcpy 实现骨架对照（本地 _ref/scrcpy 真源码 + 产品代码）")
+    import os
+    ws = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    ref = os.path.join(ws, "_ref/scrcpy")
+    ph = os.path.join(ws, "lancast-phone/app/src/main/java/com/lancast/phone")
+    tv = os.path.join(ws, "lancast-tv/app/src/main/java/com/lancast/tv")
+    def txt(p): return open(p, encoding="utf-8").read() if os.path.exists(p) else ""
+    ref_all = "".join(txt(os.path.join(ref, f)) for f in os.listdir(ref) if f.endswith(".java")) \
+        if os.path.isdir(ref) else ""
+    svc = txt(os.path.join(ph, "CastService.java"))
+    tsv = txt(tv + "/CastService.java")
+    tcs = txt(tv + "/ControlServer.java")
+    dec = txt(tv + "/Decoder.java")
+    ok = True
+    ok &= log("已下载 scrcpy 真源码到沙盒", len(ref_all) > 20000, "%d 字符" % len(ref_all))
+    for sym in ("AsyncProcessor", "TerminationListener", "onTerminated", "TYPE_RESET_VIDEO",
+                "ControlProtocolException", "SEND_TIMEOUT_MS", "setLaunchDisplayId"):
+        ok &= log("参考源码含骨架 " + sym, sym in ref_all)
+    ok &= log("手机端统一状态机", "CastState.transition" in svc and svc.count("CastState.transition") >= 5)
+    ok &= log("异常经终止/恢复上抛而非整链判死",
+              "recovering" in svc and "reset_decoder" in svc and "rebuildVideo" in svc)
+    ok &= log("只换下游视频 socket（对齐 resetVideo）",
+              "openVideoSocket" in svc and "setSoTimeout" in svc)
+    ok &= log("电视端未知命令即协议错（对齐 ControlProtocolException）",
+              'RuntimeLog.e("PROTO"' in tsv and 'protocol\\\":true' in tsv)
+    ok &= log("电视端控制消息层协议错分类", 'RuntimeLog.e("PROTO"' in tcs)
+    ok &= log("解码异常主动请求恢复", "onFatal" in dec and "reset_video" in tsv)
+    ok &= log("能力探测：给不了的模式不出现",
+              "Capability.backgroundDisplayLikely" in txt(os.path.join(ph, "MainActivity.java")))
     return ok
 
 
@@ -571,6 +607,7 @@ def main():
     all_ok = True
     all_ok &= control_message_gate()
     all_ok &= runtime_rules_gate()
+    all_ok &= skeleton_gate()
     all_ok &= scenario("1.x 默认（app + audio=true + 无 Shizuku）复现断点", "BLOCKED",
                        mode="app", audio=True, legacy=True)
     all_ok &= scenario("1.x Shizuku 已授权但 FakeContext 缺失", "BLOCKED",

@@ -46,7 +46,8 @@ public final class LogExport {
             s.append(tv);
         }
         s.append("\n========== 三、链路状态快照（怎么算连上） ==========\n");
-        s.append(LinkStatus.exportBlock(c));
+        s.append(CastState.exportBlock(c));
+        s.append("\n六步明细：\n").append(LinkStatus.exportBlock(c));
         s.append("最后状态: ").append(Config.lastState(c)).append(" / ")
                 .append(Config.lastDetail(c)).append('\n');
         s.append("最后步骤: ").append(Config.lastStep(c)).append('\n');

@@ -85,6 +85,35 @@ Shizuku 官方介绍里明确写过传统做法的缺点："其中每个『执�
 
 **构建容错**：GitHub 共享 runner 常被 Maven Central `429 Too Many Requests` 限流，而 `jsr305-3.0.2.pom` 是 Shizuku/androidx 传递进来的编译期注解库、运行时用不到。1.6 在 `app/build.gradle` 用 `configurations.configureEach { exclude ... }` 直接不解析它，并在 `gradle.properties` 设 Gradle 内部退避（10 次、初始 500ms）；workflow 只在日志命中限流特征时条件重试并退避，真实编译错误立即失败、不重试。环境抖动不再伪装成代码错误，也不需要重推代码。
 
+## 1.9：决策前先查资料，按优秀开源骨架与官方规范反推产品
+
+这一轮不再"改一个点发一版"。先用 GitHub API 拉 scrcpy 完整服务端源码树、把 9 个核心文件下载到沙盒，逐行读实现骨架；再查 Android 官方 M3 进度指示器、TV 导览/返回按钮规范、TV 应用核对清单、Google「撰写切实可行的错误消息」、以及 scrcpy 的 `ADD_TRUSTED_DISPLAY` issue。**先有资料，再反推该改什么**：
+
+**读到的骨架（不是表层 flag）**
+| scrcpy 真源码 | 做法 | 本项目落点 |
+|---|---|---|
+| `AsyncProcessor` / `Server.java` | `start(TerminationListener)/stop()/join()`，finally 统一 stop+join，异常经 `onTerminated(fatalError)` 上抛 | 新增 `CastState` 显式状态机，唯一 `transition()`，告别散落 volatile 与到处 `clean(tellTv=false)` |
+| `DesktopConnection.java` | video/audio/control 三条 socket 一次建立，失败逐个 close 再 `throw e`；`setSoTimeout(SEND_TIMEOUT_MS)` | `openVideoSocket()` 抽出，写超时 3s，失败清理后上抛 |
+| `Controller.java` | `TYPE_RESET_VIDEO` → `resetVideo()`，解码/编码异常只复位视频，不整链判死；未知类型 `ControlProtocolException` | 双向自动恢复；电视端未知命令记 `PROTO` 协议错 |
+| `SurfaceEncoder.java` | `AtomicBoolean stopped`，异常先判 stopped 再 fatal，finally 释放 codec/surface | 写帧失败先自动恢复一次，不叫用户操作 |
+| `ControlMessageReader.java` | 未知类型抛协议错，不静默吞 | `ControlServer` 超长/未知类型记 `PROTO` |
+
+**查到的规范 → 产品决策**
+- **TV 导览 / 返回按钮操作**：BACK 必须一致可预测，退出用「Are you sure you want to exit?」NO/YES 确认框 → 删掉 1.8 那个反规范的"连按两次返回退出"，改成单次 BACK 弹「退出幻屏？否 / 是，退出」，D-pad 可达。
+- **M3 进度指示器**：确定性线性进度（`progress` 0..1、`trackColor`）→ 首页状态卡从六行文字升级成进度条 + 当前步 + 已完成折叠，不再一路往下拉。
+- **可操作错误消息结构**：哪里错了 / 如何朝目标前进 / 如何获取帮助；并区分"观察"与"原因"，不从异常猜硬件不兼容 → `CastState` 三段文案「观察到 / 下一步 / 需要帮助」，导出日志同一份。
+- **scrcpy issue「Could not create display」**：Android 15 起 `VIRTUAL_DISPLAY_FLAG_TRUSTED` 需 `ADD_TRUSTED_DISPLAY`，shell 默认没有；配合真机日志 19 次失败 → 新增 `Capability`，**给不了的模式直接从选项列表移除**，不是让人白点十几次再点「一键修复」。
+
+**断链自己恢复，不指挥用户**
+- 手机端写帧失败但控制通道还在 → 发 `reset_decoder` 请电视端复位解码器，自动恢复一次；
+- 电视端解码器起不来 → 主动发 `reset_video`，手机端只重建视频 socket（`sink` 每帧读最新 `videoOut`，编码器和 MediaProjection 授权都保留）；
+- 控制通道也断 → 自动重连一次，状态机写明"正在自动重连一次"。
+
+**沙盒里自己跑，不等真机**
+- 新增 `tests/local_compile.py`：ecj + robolectric android-all（真实 API 37 framework）+ 由编译错误收敛的 Shizuku/androidx 替身，**两端 36 个 Java 源文件真编译通过**；
+- `chain_sim.py` 新增 `skeleton_gate()` 把 8 个 scrcpy 骨架符号与产品落点逐条对照；`gate.py` 新增 9 项静态检查；门槛 67/67 连跑 3 次通过；
+- 预览图按新状态卡重画并看图自查（进度条、三段文案、ellipsize 截断、视觉层级）。
+
 ## 1.8：拿第一份真机日志逐条修（连接反馈 / 降级 / 回传 / 退出）
 
 1.7 交付后收到第一份真机导出日志（Xiaomi 24117RK2CC / Android 17 API 37；电视 AOSP on p34a0）。它把之前只能靠猜的问题全坐实了，1.8 按日志逐条改：
