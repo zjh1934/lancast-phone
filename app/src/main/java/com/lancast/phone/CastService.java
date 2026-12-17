@@ -153,6 +153,8 @@ public class CastService extends Service {
             //  share  = MediaProjection「共享某个应用」，手机前台照常用（默认，免 Shizuku）
             //  screen = MediaProjection「整个屏幕」
             //  app    = Shizuku/shell 可信虚拟屏 + am start --display，代码内可随时换台
+            LinkStatus.reset(this);
+            LinkStatus.mark(this, LinkStatus.TV, true, host);
             RuntimeLog.event("START", "请求投屏 host=" + host + " mode=" + mode
                     + " pkg=" + pkg + " " + w + "x" + h + "@" + fps + " bit=" + bitrate
                     + " audio=" + audio + " 投影令牌=" + (projectionData != null));
@@ -219,6 +221,7 @@ public class CastService extends Service {
             if (!control.connect(host, controlCb))
                 throw new Exception("连不上电视，检查 IP 和同一 WiFi");
             RuntimeLog.i("CTRL", "控制通道已连接 " + host + ":" + Protocol.CONTROL_PORT);
+            LinkStatus.mark(this, LinkStatus.CTRL, true, host + ":" + Protocol.CONTROL_PORT);
             report("控制通道已连接，正在校验配对码");
             control.send(new JSONObject().put("cmd", "hello").put("code", code)
                     .put("device", Build.MODEL).put("v", Protocol.VERSION));
@@ -231,7 +234,9 @@ public class CastService extends Service {
             RuntimeLog.event("PROTO", "协商结果 手机v=" + Protocol.VERSION
                     + " 电视v=" + r.optInt("v", 1) + " bin=" + bin);
             control.setBinary(bin);
-            report(bin ? "控制协议 v2（二进制控制消息）" : "控制协议 v1（JSON 兼容）");
+            int tvV = r.optInt("v", 1);
+            LinkStatus.mark(this, LinkStatus.PAIR, true, "v" + tvV + (bin ? " 二进制" : " JSON"));
+            report(bin ? "控制协议 v" + tvV + "（二进制控制消息）" : "控制协议 v1（JSON 兼容）");
 
             control.send(new JSONObject().put("cmd", "start")
                     .put("w", w).put("h", h).put("fps", fps)
@@ -249,14 +254,19 @@ public class CastService extends Service {
             videoSocket.setSendBufferSize(512 * 1024);
             videoOut = videoSocket.getOutputStream();
             RuntimeLog.i("VIDEO", "视频通道已连接 " + host + ":" + Protocol.VIDEO_PORT);
+            LinkStatus.mark(this, LinkStatus.VIDEO, true, host + ":" + Protocol.VIDEO_PORT);
 
             Encoder.Sink sink = (t, b, o, l) -> {
-                try { Protocol.writeFrame(videoOut, t, b, o, l); }
-                catch (IOException e) { streamBroken(); }
+                OutputStream os = videoOut;
+                if (os == null) return; // 本端已清理，编码器尾巴不算故障
+                try { Protocol.writeFrame(os, t, b, o, l); }
+                catch (IOException e) { streamBroken(e); }
+                catch (Exception e) { RuntimeLog.w("VIDEO", "写帧异常(清理中): " + e); }
             };
             encoder = new Encoder();
             Surface surface = encoder.startVideo(w, h, fps, bitrate, sink);
             report("H.264 编码器已启动");
+            LinkStatus.mark(this, LinkStatus.ENCODER, true, w + "x" + h + "@" + fps);
 
             if (needProjection) {
                 if (projectionData == null) throw new Exception("缺少共享授权：请重新点【开始投屏】并在系统框里选择");
@@ -290,6 +300,7 @@ public class CastService extends Service {
                         DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null);
                 if (mirror == null) throw new Exception("系统共享虚拟屏创建失败");
                 report("MediaProjection 共享屏已建立");
+                LinkStatus.mark(this, LinkStatus.ENCODER, true, "系统共享授权已获得");
                 if (audio) encoder.startAudio(projection, sink);
             } else {
                 // Shizuku / shell 可信虚拟屏：代码内可随时 am start --display 换应用
@@ -300,8 +311,13 @@ public class CastService extends Service {
                     throw new Exception("可信后台屏建不起来（" + shortDiag(diag)
                             + "）。可改用默认的【单应用共享投屏】，免 Shizuku");
                 }
-                if (!vscreen.isShellMode())
-                    throw new Exception("只拿到不可信公开屏，无法在其上启动应用；请用【单应用共享投屏】");
+                if (!vscreen.isShellMode()) {
+                    RuntimeLog.e("VSCREEN", "shell 可信虚拟屏不可用，回退成公开屏；"
+                            + "系统 API " + Build.VERSION.SDK_INT
+                            + " Shizuku=" + Privilege.describe());
+                    LinkStatus.mark(this, LinkStatus.CAST, false, "后台虚拟屏不可用");
+                    throw new Exception("只拿到不可信公开屏（当前系统不支持后台虚拟屏），请切回【单应用共享投屏】");
+                }
                 if (component == null || component.isEmpty()) component = resolveComponent(pkg);
                 if (component == null) throw new Exception("找不到该应用的启动入口");
                 if (!launchOnDisplay(id, pkg, component))
@@ -310,6 +326,9 @@ public class CastService extends Service {
             }
 
             casting = true;
+            castReadyAt = System.currentTimeMillis();
+            LinkStatus.mark(this, LinkStatus.CAST, true, mode + " / " + label);
+            LinkStatus.success(this);
             RuntimeLog.event("CAST", "投屏链路就绪 mode=" + mode + " pkg=" + pkg
                     + " displayId=" + (vscreen == null ? -1 : vscreen.id()));
             startWatchdog();
@@ -329,9 +348,17 @@ public class CastService extends Service {
      * KEYCODE_HOME 一律不发 —— 后台屏没有桌面，HOME 会作用到主屏，直接打扰用户（Mika 明确记录的坑）。
      * 失败就明确报错，绝不退回无 -d 的 input（那样会打到主屏）。
      */
+    /** 1.7 实测：未投屏时狂点遥控页会刷出几十条一模一样的广播，反而看不清状态。 */
+    private long lastHintAt;
+    private void hintNotCasting(String where) {
+        if (System.currentTimeMillis() - lastHintAt < 1500) return;
+        lastHintAt = System.currentTimeMillis();
+        broadcast("提示", "请先开始投屏（" + where + " 暂不可用）");
+    }
+
     private void injectKey(int key) {
         if (key <= 0 || key == KeyEvent.KEYCODE_HOME) return;
-        if (!casting) { broadcast("提示", "请先开始投屏"); return; }
+        if (!casting) { hintNotCasting("按键遥控"); return; }
         if (!"app".equals(mode) || vscreen == null) {
             broadcast("提示", "整屏模式请直接在手机上操作");
             return;
@@ -366,7 +393,7 @@ public class CastService extends Service {
      * `input -d N tap`（慢约两个数量级，只兜底点击）。
      */
     private void injectTouch(int action, float fx, float fy) {
-        if (!casting) { broadcast("提示", "请先开始投屏"); return; }
+        if (!casting) { hintNotCasting("触摸板"); return; }
         if (!"app".equals(mode) || vscreen == null) {
             broadcast("提示", "触摸遥控仅用于后台虚拟屏方式；单应用共享请直接在手机上操作该应用");
             return;
@@ -512,17 +539,44 @@ public class CastService extends Service {
         doSwitch(list.get(0).pkg, list.get(0).label, list.get(0).component);
     }
 
-    private void streamBroken() {
-        main.post(() -> { if (casting || control != null) fail("码流中断，检查 WiFi 连接"); });
+    /** 不再把"刚上屏 70ms 就断"糊成"检查 WiFi"：带异常类型、阶段和该做什么。 */
+    private volatile long castReadyAt;
+    private void streamBroken(IOException e) {
+        String kind = e.getClass().getSimpleName() + ": " + e.getMessage();
+        long since = castReadyAt == 0 ? -1 : System.currentTimeMillis() - castReadyAt;
+        RuntimeLog.e("VIDEO", "写帧失败 " + kind + " 距就绪 " + since + "ms casting=" + casting);
+        if (!casting) return; // 清理链路过程中的写失败不是故障
+        String msg = (castReadyAt > 0 && since >= 0 && since < 2500)
+                ? "画面刚上屏就断了（电视端可能退出或解码异常）：" + kind
+                  + "；请重开电视端 App，再点【拉取电视日志】"
+                : "码流中断，检查 WiFi 连接（" + kind + "）";
+        main.post(() -> fail(msg));
     }
 
     private void fail(String msg) {
-        RuntimeLog.e("FAIL", msg);
+        String ad = adviceFor(msg);
+        RuntimeLog.e("FAIL", msg + " | 建议=" + ad);
+        LinkStatus.fail(this, msg, ad);
         broadcast("失败", msg);
         clean(false);
         casting = false;
         stopForeground(true);
         stopSelf();
+    }
+
+    /** 失败原因 → 用户下一步该点哪个按钮，首页状态卡与导出日志共用。 */
+    private static String adviceFor(String msg) {
+        if (msg == null) return "";
+        if (msg.contains("不可信公开屏") || msg.contains("后台屏建不起来")
+                || msg.contains("am start --display") || msg.contains("应用未能落到后台屏"))
+            return "当前系统不支持后台虚拟屏（Android 15+ 常见）；点【切回单应用共享】即可投屏";
+        if (msg.contains("画面刚上屏就断了") || msg.contains("解码异常"))
+            return "重开电视端 App，再点【拉取电视日志】把电视端异常带回来";
+        if (msg.contains("配对码")) return "核对电视屏幕上的 6 位配对码";
+        if (msg.contains("连不上电视")) return "确认手机与电视同一 WiFi，核对电视端显示的 IP";
+        if (msg.contains("共享授权") || msg.contains("共享令牌") || msg.contains("系统共享虚拟屏"))
+            return "重新点【开始投屏】，在系统框里选「共享某个应用」";
+        return "重试一次；仍失败就导出全部日志查看两端记录";
     }
 
     private void stopCast(boolean tellTv) {
@@ -535,6 +589,7 @@ public class CastService extends Service {
     private void clean(boolean tellTv) {
         RuntimeLog.i("CLEAN", "清理链路 tellTv=" + tellTv);
         watchdogOn = false;
+        castReadyAt = 0;
         if (encoder != null) encoder.stop();
         try { if (mirror != null) mirror.release(); } catch (Exception ignored) {}
         if (vscreen != null) vscreen.release();

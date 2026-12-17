@@ -63,6 +63,12 @@
 | scrcpy `PositionMapper` / `PointersState` | 拒绝尺寸不匹配的过期位置事件、多点状态 | 坐标先 clamp 到 0~1 再乘当前 `w/h`，`onCapturedContentResize` 更新尺寸；MOVE 限流 30ms |
 | scrcpy `ControlMessageReader` / `app/src/control_msg.c` | 一字节 type + 大端定长字段、未知类型抛协议错 | 两端 `toJson` 补齐 `TYPE_INJECT_TOUCH` / `TYPE_INJECT_KEYCODE`；`chain_sim.control_message_gate()` 做字段往返与未知 type 拒绝校验 |
 
+## 1.8 真机日志驱动修复
+
+第一份真机导出日志（Android 17 API 37 / AOSP on p34a0）是本轮唯一的事实来源：`只拿到不可信公开屏` 19 次、投屏就绪后 70ms 误判"码流中断，检查 WiFi 连接"、协商 v3 却写 v2、脱敏误伤导出文件名、电视日志一次都没回传、BACK 被吞退出不了。逐条对应：`LinkStatus` 六步状态快照（W5 状态可回读）、`adviceFor` 可操作建议、API>=35 主动降级、`streamBroken(IOException)` 分类、脱敏收窄到配对码上下文、电视端 `onHelloOk` 自动回传、电视端双击 BACK `finish()`。
+
+新增参考：Android Developers「日志信息泄露」的脱敏原则被反向修正——**只掩码敏感字段本身，不能全局掩码数字形态**；scrcpy `Device.java` / `ControlChannel` 的双向控制连接用于"连上即推日志"；Android `KeyEvent` 分发（`dispatchKeyEvent`）不能吞掉 BACK 的系统退出语义。
+
 ## 1.7 日志与导出对齐点
 
 | 来源 | 借鉴点 | 本项目 |

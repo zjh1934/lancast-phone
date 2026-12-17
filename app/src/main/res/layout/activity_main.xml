@@ -166,6 +166,43 @@
                     </LinearLayout>
                 </LinearLayout>
 
+                <!-- 1.8 连接状态卡：每一步都看得见，失败原因与下一步动作持久保留 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="连接状态 · 怎么算连上"
+                        android:textColor="@color/primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/tv_link"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="○ 发现电视 · 未开始"
+                        android:textColor="#CBD5E1"
+                        android:textSize="12sp"
+                        android:lineSpacingExtra="3dp" />
+                    <Button
+                        android:id="@+id/btn_link_fix"
+                        android:layout_width="match_parent"
+                        android:layout_height="38dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_primary"
+                        android:text="一键修复：切回单应用共享"
+                        android:textColor="@color/on_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
+                </LinearLayout>
+
                 <!-- 主操作：只在首页出现，位于导航条上方的内容区 -->
                 <LinearLayout
                     android:layout_width="match_parent"

@@ -33,17 +33,20 @@ public final class LogExport {
         s.append("########## 幻屏 LanCast 诊断日志 ##########\n");
         s.append("导出时间: ").append(stamp()).append('\n');
         s.append("用途: 把本文件整体发给开发者，可还原两端运行时链路与失败点。\n");
-        s.append("说明: 6 位配对码已掩码为 ****；IP、包名、端口、错误栈保留用于排错。\n");
+        s.append("说明: 配对码按上下文掩码为 ****；IP、包名、端口、时间戳、错误栈保留用于排错。\n");
         s.append("\n========== 一、手机控制端运行时日志 ==========\n");
         s.append(RuntimeLog.export());
         s.append("\n========== 二、电视接收端回传日志 ==========\n");
         if (tv == null || tv.trim().isEmpty()) {
-            s.append("(暂无。请在手机端【设置→日志与诊断→拉取电视日志】，\n");
-            s.append(" 或在电视端连按两次【信息】键 / 诊断面板里选「一键回传日志到手机」)\n");
+            s.append("(未回传。排查顺序：① 电视端升到 1.7+；② 手机与电视同一 WiFi；\n");
+            s.append(" ③ 手机端【设置→日志与诊断→拉取电视日志】看状态条结果；\n");
+            s.append(" ④ 电视端连按两次【信息】键 / 诊断面板选「一键回传日志到手机」；\n");
+            s.append(" ⑤ 1.8 起手机一连上控制通道，电视端会自动推一次日志)\n");
         } else {
             s.append(tv);
         }
-        s.append("\n========== 三、导出时状态 ==========\n");
+        s.append("\n========== 三、链路状态快照（怎么算连上） ==========\n");
+        s.append(LinkStatus.exportBlock(c));
         s.append("最后状态: ").append(Config.lastState(c)).append(" / ")
                 .append(Config.lastDetail(c)).append('\n');
         s.append("最后步骤: ").append(Config.lastStep(c)).append('\n');

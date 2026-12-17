@@ -257,6 +257,34 @@ def feature_gate():
     check("日志埋点覆盖两端（手机>=25 / 电视>=15）", n_phone >= 25 and n_tv >= 15,
           "手机 %d 处 / 电视 %d 处" % (n_phone, n_tv))
 
+    # ---- 1.8：从用户导出的真机日志逐条确诊后落下的硬约束 ----
+    check("LinkStatus.java 存在",
+          os.path.exists(ph + "/app/src/main/java/com/lancast/phone/LinkStatus.java"))
+    for rid in ("tv_link", "btn_link_fix"):
+        check("布局含 " + rid, 'android:id="@+id/' + rid + '"' in lay)
+    le = txt(ph + "/app/src/main/java/com/lancast/phone/LogExport.java")
+    check("六步状态快照落盘并被导出", "LinkStatus.exportBlock" in le
+          and svc.count("LinkStatus.mark") >= 6 and "三、链路状态快照" in le)
+    check("失败建议可操作", "切回单应用共享" in svc and "拉取电视日志" in svc)
+    check("码流中断分类（刚上屏就断 ≠ 检查 WiFi）",
+          "streamBroken(IOException" in svc and "画面刚上屏就断了" in svc)
+    check("协议文案随协商版本", '"控制协议 v" + tvV' in svc)
+    ma = txt(ph + "/app/src/main/java/com/lancast/phone/MainActivity.java")
+    check("app 模式 API>=35 主动降级", "SDK_INT >= 35" in ma
+          and "改用单应用共享并投屏" in ma and "applyMode(\"share\")" in ma)
+    check("遥控页未投屏有反馈且不刷屏",
+          "lastTouchHintAt" in ma and "hintNotCasting" in svc and "setRemoteEnabled" in ma)
+    for r, pkg_ in ((ph, "com/lancast/phone"), (tv, "com/lancast/tv")):
+        rt = txt(r + "/app/src/main/java/" + pkg_ + "/RuntimeLog.java")
+        check("脱敏不再全局误伤 6 位数字 " + os.path.basename(r),
+              "(?<![0-9])" not in rt and "配对码|配对" in rt and "replaceAll" in rt)
+    check("电视端连上就自动回传（不必找按钮）",
+          "void onHelloOk()" in tcs and "autoPushLogs()" in tsv and "autoLogSent" in tsv)
+    check("电视端返回键真的能退出", "finish()" in tma
+          and "连按两次【返回】退出应用" in tma and "退出应用（选中按确认" in tma)
+    check("解码器异常也进日志", "视频解码器启动失败" in
+          txt(tv + "/app/src/main/java/com/lancast/tv/Decoder.java"))
+
 
 def harness_gate():
     r = subprocess.run([sys.executable, os.path.join(PHONE, "tests", "chain_sim.py")],

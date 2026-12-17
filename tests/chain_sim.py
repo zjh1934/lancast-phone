@@ -16,6 +16,7 @@
 import json
 import socket
 import struct
+import re
 import sys
 import threading
 import time
@@ -492,6 +493,50 @@ def log_scenario(name, expect_ok=True, expect_tv_marker=True, **kw):
     return ok
 
 
+def advice_for(msg):
+    """复刻 CastService.adviceFor 的关键分支；runtime_rules_gate 会校验源码含同样字面量。"""
+    if "不可信公开屏" in msg or "后台屏建不起来" in msg or "am start --display" in msg \
+            or "应用未能落到后台屏" in msg:
+        return "当前系统不支持后台虚拟屏（Android 15+ 常见）；点【切回单应用共享】即可投屏"
+    if "画面刚上屏就断了" in msg or "解码异常" in msg:
+        return "重开电视端 App，再点【拉取电视日志】把电视端异常带回来"
+    if "配对码" in msg: return "核对电视屏幕上的 6 位配对码"
+    if "连不上电视" in msg: return "确认手机与电视同一 WiFi，核对电视端显示的 IP"
+    if "共享授权" in msg or "共享令牌" in msg: return "重新点【开始投屏】，在系统框里选「共享某个应用」"
+    return "重试一次；仍失败就导出全部日志查看两端记录"
+
+
+def redact(s):
+    """复刻 RuntimeLog.redact：只按配对码上下文掩码，不误伤 6 位时间戳/文件名。"""
+    s = re.sub(r'(?i)(\bcode\b|配对码|配对)\s*[=:：]\s*"?(\d{2})\d{4}', r'\1=\2****', s)
+    return re.sub(r'(?i)("code"\s*:\s*")(\d{2})\d{4}', r'\1\2****', s)
+
+
+def runtime_rules_gate():
+    print("\n[检查] 1.8 失败建议 / 脱敏 / 阶段快照规则（与源码字面量对照）")
+    import os
+    svc = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
+                            "app/src/main/java/com/lancast/phone/CastService.java"),
+               encoding="utf-8").read()
+    cases = [
+        ("只拿到不可信公开屏（当前系统不支持后台虚拟屏）", "切回单应用共享"),
+        ("画面刚上屏就断了（电视端可能退出或解码异常）：Broken pipe", "拉取电视日志"),
+        ("配对码不正确", "配对码"),
+        ("连不上电视，检查 IP 和同一 WiFi", "同一 WiFi"),
+    ]
+    ok = True
+    for msg, key in cases:
+        ok &= log("建议映射 " + msg[:10], key in advice_for(msg), advice_for(msg))
+        ok &= log("源码含建议字面量 " + key, key in svc)
+    ok &= log("脱敏不误伤导出文件名",
+              redact("lancast_logs_20261217_165148.txt") == "lancast_logs_20261217_165148.txt")
+    ok &= log("脱敏不误伤 16:51:48 时间戳", redact("16:51:48 +0800") == "16:51:48 +0800")
+    ok &= log("脱敏仍掩码 code= 配对码", redact("code=547225") == "code=54****")
+    ok &= log("脱敏仍掩码 JSON code",
+              redact('{"cmd":"hello","code":"547225"}') == '{"cmd":"hello","code":"54****"}')
+    return ok
+
+
 def scenario(name, expect, expect_frames=3, expect_drop=False, **kw):
     print("\n[场景] " + name)
     fs = FrameServer(drop_after=kw.pop("drop_after", None))
@@ -525,6 +570,7 @@ def main():
     print("=" * 72)
     all_ok = True
     all_ok &= control_message_gate()
+    all_ok &= runtime_rules_gate()
     all_ok &= scenario("1.x 默认（app + audio=true + 无 Shizuku）复现断点", "BLOCKED",
                        mode="app", audio=True, legacy=True)
     all_ok &= scenario("1.x Shizuku 已授权但 FakeContext 缺失", "BLOCKED",
@@ -545,7 +591,10 @@ def main():
     all_ok &= scenario("边界：降级参数（480p/24帧/2M 最小选项）", "OK",
                        mode="share", heartbeats=1)
     all_ok &= log_scenario("手机拉取电视日志 → 合并导出（含脱敏）")
-    all_ok &= log_scenario("电视端一键回传（手机被动接收）", auto_push=True, passive=True)
+    all_ok &= log_scenario("1.8 控制通道建立后电视端自动回传（手机被动接收）",
+                          auto_push=True, passive=True)
+    all_ok &= log_scenario("边界：自动回传丢块也能被检出", expect_ok=False,
+                          auto_push=True, passive=True, drop_seq=1)
     all_ok &= log_scenario("边界：电视是 v2，不支持日志回传", expect_ok=False, tv_version=2)
     all_ok &= log_scenario("边界：回传丢块被检出", expect_ok=False, drop_seq=1)
     print("\n" + "=" * 72)

@@ -51,7 +51,8 @@ public class MainActivity extends Activity {
     private static final int REQ_PERM = 1002;
     private static final int REQ_SHIZUKU = 1003;
 
-    private TextView tvNet, tvShizuku, tvStatus, tvChip, tvTvName, tvAppName, tvChain, tvMode, tvLogInfo;
+    private TextView tvNet, tvShizuku, tvStatus, tvChip, tvTvName, tvAppName, tvChain, tvMode, tvLogInfo, tvLink;
+    private Button btnLinkFix;
     private Button btnMode;
     private RadioButton rbShare;
     private EditText etIp, etCode, etSearch;
@@ -69,7 +70,7 @@ public class MainActivity extends Activity {
     private String chosenIp, chosenCode, chosenName;
     private AppEntry chosenApp;
     private Intent pendingStart;
-    private long lastTouchAt;
+    private long lastTouchAt, lastTouchHintAt;
     private Discovery discovery;
     private MediaProjectionManager mpm;
 
@@ -94,8 +95,10 @@ public class MainActivity extends Activity {
             btnStart.setAlpha(!casting ? 1f : 0.5f);
             btnStop.setAlpha(casting ? 1f : 0.5f);
             cardKeys.setAlpha(casting ? 1f : 0.6f);
+            setRemoteEnabled(casting);
             refreshHero();
             refreshLogInfo();
+            refreshLink();
         }
     };
 
@@ -128,6 +131,7 @@ public class MainActivity extends Activity {
         askPermissions();
         refreshPrivilege();
         refreshLogInfo();
+        refreshLink();
         tvShizuku.postDelayed(new Runnable() {
             @Override public void run() {
                 Privilege.ensure();
@@ -173,6 +177,9 @@ public class MainActivity extends Activity {
         btnManual = findViewById(R.id.btn_manual);
         cardKeys = findViewById(R.id.card_keys);
         tvLogInfo = findViewById(R.id.tv_log_info);
+        tvLink = findViewById(R.id.tv_link);
+        btnLinkFix = findViewById(R.id.btn_link_fix);
+        btnLinkFix.setOnClickListener(v -> onLinkFix());
 
         btnStart.setOnClickListener(v -> { RuntimeLog.event("UI", "点击 开始投屏"); startCast(); });
         btnMode.setOnClickListener(v -> cycleMode());
@@ -186,7 +193,8 @@ public class MainActivity extends Activity {
             RuntimeLog.event("UI", "用户点击 拉取电视日志");
             startService(new Intent(this, CastService.class)
                     .setAction(CastService.ACTION_GET_LOGS));
-            toast("已请求，接收状态看首页胶囊");
+            toast("已请求，看首页【连接状态】与下方日志信息");
+            refreshLink();
         });
         findViewById(R.id.btn_export_logs).setOnClickListener(v -> {
             RuntimeLog.event("UI", "用户点击 导出全部日志");
@@ -214,6 +222,14 @@ public class MainActivity extends Activity {
         });
         View touchPad = findViewById(R.id.touch_pad);
         touchPad.setOnTouchListener((v, ev) -> {
+            if (!CastService.isCasting()) {
+                if (ev.getActionMasked() == MotionEvent.ACTION_DOWN
+                        && System.currentTimeMillis() - lastTouchHintAt > 1500) {
+                    lastTouchHintAt = System.currentTimeMillis();
+                    toast("请先开始投屏 · 遥控页投屏后才可用");
+                }
+                return true;
+            }
             int a = ev.getActionMasked();
             int act = a == MotionEvent.ACTION_DOWN ? 0
                     : a == MotionEvent.ACTION_MOVE ? 2
@@ -511,6 +527,24 @@ public class MainActivity extends Activity {
                     .setNegativeButton("取消", null).show();
             return;
         }
+        final String startHost = host, startCode = code;
+        if ("app".equals(mode) && Build.VERSION.SDK_INT >= 35) {
+            new AlertDialog.Builder(this)
+                    .setTitle("这个模式在当前系统用不了")
+                    .setMessage("日志里连续出现「只拿到不可信公开屏」的根因：Android 15 起系统收回了 shell 创建可信虚拟屏的权限，本机 Android "
+                            + Build.VERSION.RELEASE + " / API " + Build.VERSION.SDK_INT
+                            + "，Shizuku 授权也补不回来。\n\n【单应用共享投屏】是系统正规入口，免 Shizuku、手机前台照常用，能直接投到电视。")
+                    .setPositiveButton("改用单应用共享并投屏", (d, w) -> {
+                        RuntimeLog.event("UI", "app 模式在 API>=35 被拦截，自动降级 share");
+                        applyMode("share");
+                        Config.saveSettings(this, spRes.getSelectedItemPosition(),
+                                spFps.getSelectedItemPosition(), spBit.getSelectedItemPosition(),
+                                cbAudio.isChecked(), "share");
+                        doStart(startHost, startCode, "share", cbAudio.isChecked());
+                    })
+                    .setNegativeButton("取消", null).show();
+            return;
+        }
         doStart(host, code, mode, audio);
     }
 
@@ -560,6 +594,45 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 未投屏时遥控控件明确置灰、不可点；反馈由触摸板一次 toast + 服务端节流提示给出。 */
+    private void setRemoteEnabled(boolean on) {
+        View pad = findViewById(R.id.touch_pad);
+        if (pad != null) pad.setAlpha(on ? 1f : 0.45f);
+        ViewGroup g = findViewById(R.id.grid_keys);
+        if (g != null) for (int i = 0; i < g.getChildCount(); i++) g.getChildAt(i).setEnabled(on);
+    }
+
+    /** 连接状态卡：六步结果 + 失败原因 + 可点的下一步动作（W5 状态可回读）。 */
+    private void refreshLink() {
+        if (tvLink == null) return;
+        tvLink.setText(LinkStatus.snapshot(this));
+        String ad = LinkStatus.result(this)[1];
+        if (ad.isEmpty()) { btnLinkFix.setVisibility(View.GONE); return; }
+        btnLinkFix.setVisibility(View.VISIBLE);
+        if (ad.contains("切回单应用共享")) btnLinkFix.setText("一键修复：切回单应用共享");
+        else if (ad.contains("拉取电视日志")) btnLinkFix.setText("拉取电视日志 · 带回电视端异常");
+        else btnLinkFix.setText("按建议重试一次");
+    }
+
+    private void onLinkFix() {
+        String ad = LinkStatus.result(this)[1];
+        RuntimeLog.event("UI", "点击状态卡修复按钮 advice=" + ad);
+        if (ad.contains("切回单应用共享")) {
+            applyMode("share");
+            Config.saveSettings(this, spRes.getSelectedItemPosition(),
+                    spFps.getSelectedItemPosition(), spBit.getSelectedItemPosition(),
+                    cbAudio.isChecked(), "share");
+            toast("已切回【单应用共享投屏】，点【开始投屏】即可");
+            btnLinkFix.setVisibility(View.GONE);
+        } else if (ad.contains("拉取电视日志")) {
+            startService(new Intent(this, CastService.class)
+                    .setAction(CastService.ACTION_GET_LOGS));
+            toast("正在拉取电视日志…看首页连接状态卡");
+        } else {
+            startCast();
+        }
+    }
+
     private void refreshLogInfo() {
         if (tvLogInfo == null) return;
         String tv = RuntimeLog.tvLog(this);
@@ -598,7 +671,9 @@ public class MainActivity extends Activity {
         btnStart.setAlpha(!casting ? 1f : 0.5f);
         btnStop.setAlpha(casting ? 1f : 0.5f);
         cardKeys.setAlpha(casting ? 1f : 0.6f);
+        setRemoteEnabled(casting);
         refreshLogInfo();
+        refreshLink();
     }
 
     @Override protected void onPause() {
