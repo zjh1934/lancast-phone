@@ -264,7 +264,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
             // 不用"连按两次"劫持系统返回语义——那是 1.8 的错解，用户仍退不出去。
             RuntimeLog.event("UI", "BACK：弹出退出确认对话框");
             new AlertDialog.Builder(this)
-                    .setTitle("退出幻屏？")
+                    .setTitle("退出后台投屏？")
                     .setMessage("电视端将停止接收画面。手机端投屏也会一并停止。")
                     .setNegativeButton("否", (d, w) -> setHint("已取消 · 继续等待投屏"))
                     .setPositiveButton("是，退出", (d, w) -> {

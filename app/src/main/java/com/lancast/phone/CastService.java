@@ -1,6 +1,5 @@
 package com.lancast.phone;
 
-import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -9,10 +8,6 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
-import android.hardware.display.DisplayManager;
-import android.hardware.display.VirtualDisplay;
-import android.media.projection.MediaProjection;
-import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -38,6 +33,7 @@ public class CastService extends Service {
 
     public static final String ACTION_START  = "com.lancast.phone.START";
     public static final String ACTION_SWITCH = "com.lancast.phone.SWITCH";
+    public static final String ACTION_CONNECT = "com.lancast.phone.CONNECT";
     public static final String ACTION_STOP   = "com.lancast.phone.STOP";
     public static final String ACTION_NEXT   = "com.lancast.phone.NEXT";
     public static final String ACTION_STATUS = "com.lancast.phone.STATUS";
@@ -49,21 +45,16 @@ public class CastService extends Service {
     public static boolean isCasting() { CastService s = sInstance; return s != null && s.casting; }
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private MediaProjectionManager mpm;
     private volatile boolean casting;
     private String host, code, mode, pkg, label, component, tvName;
     private int w = 1280, h = 720, fps = 30, bitrate = 4000000, dpi = 320;
-    private boolean audio, needProjection;
-    private Intent projectionData;
-    private MediaProjection.Callback projectionCb;
+    private boolean audio;
 
     private ControlClient control;
     private Socket videoSocket;
     private OutputStream videoOut;
     private Encoder encoder;
     private VirtualScreen vscreen;
-    private VirtualDisplay mirror;
-    private MediaProjection projection;
     private Thread starter;
 
     @Override public void onCreate() {
@@ -71,7 +62,6 @@ public class CastService extends Service {
         RuntimeLog.init(this);
         RuntimeLog.i("SVC", "控制端服务 onCreate");
         sInstance = this;
-        mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         makeChannel();
     }
 
@@ -105,10 +95,9 @@ public class CastService extends Service {
                 .build();
     }
 
-    private void startFg(boolean projectionType) {
+    private void startFg() {
         Notification n = notify("正在连接电视…");
-        int type = projectionType ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                                  : ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
+        int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, type);
         else startForeground(1, n);
     }
@@ -122,6 +111,17 @@ public class CastService extends Service {
         if (i == null) return START_NOT_STICKY;
         String a = i.getAction();
         if (ACTION_STOP.equals(a)) { stopCast(true); stopSelf(); return START_NOT_STICKY; }
+        if (ACTION_CONNECT.equals(a)) {
+            // 独立"连接电视"动作：只握控制通道 + hello 配对，不碰编码器/投影。
+            // 复用已有 control，绝不另开一条——电视端 ControlServer 是单连接归属，
+            // 新 socket 会 dropPhone() 踢掉旧的（这正是"一会连得上一会连不上"的真因）。
+            host = i.getStringExtra("host");
+            code = i.getStringExtra("code");
+            startFg();
+            Thread t = new Thread(this::runConnect, "lancast-connect");
+            t.setDaemon(true); t.start();
+            return START_STICKY;
+        }
         if (ACTION_NEXT.equals(a)) { nextApp(); return START_STICKY; }
         if (ACTION_KEY.equals(a)) { injectKey(i.getIntExtra("key", 0)); return START_STICKY; }
         if (ACTION_TOUCH.equals(a)) {
@@ -147,21 +147,17 @@ public class CastService extends Service {
             fps = i.getIntExtra("fps", 30);
             bitrate = i.getIntExtra("bit", 4000000);
             dpi = i.getIntExtra("dpi", 320);
-            audio = i.getBooleanExtra("audio", false);
-            projectionData = (Intent) i.getParcelableExtra("projection_data");
-            // 三种链路：
-            //  share  = MediaProjection「共享某个应用」，手机前台照常用（默认，免 Shizuku）
-            //  screen = MediaProjection「整个屏幕」
-            //  app    = Shizuku/shell 可信虚拟屏 + am start --display，代码内可随时换台
+            audio = false; // 2.0 只做后台投屏，不弹共享框、不捕获系统声音
+            // 唯一链路：Shizuku/shell 可信虚拟屏 + am start --display，代码内可随时换台。
+            // 2.0 已删掉 MediaProjection「共享某个应用」「整个屏幕」两条前台投屏分支。
             CastState.reset(this);
             CastState.transition(this, CastState.Phase.CONNECTING, "已发现电视 " + host, "建立控制通道", "导出全部日志");
             LinkStatus.mark(this, LinkStatus.TV, true, host);
             RuntimeLog.event("START", "请求投屏 host=" + host + " mode=" + mode
                     + " pkg=" + pkg + " " + w + "x" + h + "@" + fps + " bit=" + bitrate
-                    + " audio=" + audio + " 投影令牌=" + (projectionData != null));
-            needProjection = "share".equals(mode) || "screen".equals(mode);
-            if (!needProjection) audio = false; // 声音需要投影令牌，app 模式不弹框
-            startFg(needProjection);
+                    + " audio=" + audio);
+            mode = "app";
+            startFg();
             starter = new Thread(this::runStart, "lancast-start");
             starter.setDaemon(true);
             starter.start();
@@ -214,32 +210,76 @@ public class CastService extends Service {
         }
     };
 
-    private void runStart() {
-        try {
+    /**
+     * 连接 + 配对：ACTION_CONNECT 与 ACTION_START 共用这一段，且同一时刻只有一条 control。
+     * 返回协商后的 status JSON；失败时已写 ConnState 并返回 null。
+     */
+    private JSONObject connectAndHello() throws Exception {
+        if (casting) { ConnState.set(this, ConnState.CONNECTED, "投屏中", host, tvName); return null; }
+        ConnState.set(this, ConnState.CONNECTING, "正在连接 " + host, host, tvName);
+        if (control == null || !control.isConnected() || !host.equals(control.host())) {
             ControlClient old = control;
             if (old != null) old.close();
             control = new ControlClient();
-            if (!control.connect(host, controlCb))
-                throw new Exception("连不上电视，检查 IP 和同一 WiFi");
+            if (!control.connect(host, controlCb)) {
+                String why = "连不上 " + host + "：检查 IP、同一 WiFi、电视端是否已打开";
+                ConnState.set(this, ConnState.FAILED, why, host, "");
+                report("连接失败：" + why);
+                return null;
+            }
             RuntimeLog.i("CTRL", "控制通道已连接 " + host + ":" + Protocol.CONTROL_PORT);
-            CastState.transition(this, CastState.Phase.NEGOTIATING, "控制通道已连上 " + host, "校验配对码与协议版本", "导出全部日志");
-            LinkStatus.mark(this, LinkStatus.CTRL, true, host + ":" + Protocol.CONTROL_PORT);
-            report("控制通道已连接，正在校验配对码");
-            control.send(new JSONObject().put("cmd", "hello").put("code", code)
-                    .put("device", Build.MODEL).put("v", Protocol.VERSION));
-            JSONObject r = control.waitFor("status", 6000);
-            if (r == null || "error".equals(r.optString("cmd")))
-                throw new Exception(r == null ? "电视无响应" : r.optString("msg", "配对码不正确"));
-            tvName = r.optString("tv", host);
-            // 版本协商：电视回 v=2/bin=true 才把后续命令切成 scrcpy 风格二进制控制消息
-            boolean bin = r.optInt("v", 1) >= 2 && r.optBoolean("bin", false);
-            RuntimeLog.event("PROTO", "协商结果 手机v=" + Protocol.VERSION
-                    + " 电视v=" + r.optInt("v", 1) + " bin=" + bin);
-            control.setBinary(bin);
-            int tvV = r.optInt("v", 1);
+        } else {
+            RuntimeLog.event("CONN", "复用已有控制通道，避免与电视端 dropPhone 互踢");
+        }
+        LinkStatus.mark(this, LinkStatus.CTRL, true, host + ":" + Protocol.CONTROL_PORT);
+        report("控制通道已连接，正在校验配对码");
+        control.setBinary(false); // hello 一律用 JSON，协商后再切
+        if (!control.send(new JSONObject().put("cmd", "hello").put("code", code)
+                .put("device", Build.MODEL).put("v", Protocol.VERSION))) {
+            String why = "配对码发送失败，控制通道已断";
+            ConnState.set(this, ConnState.FAILED, why, host, "");
+            return null;
+        }
+        JSONObject r = control.waitFor("status", 6000);
+        if (r == null || "error".equals(r.optString("cmd"))) {
+            String why = r == null ? "电视 6 秒无响应（可能不在线或端口被拦）"
+                    : r.optString("msg", "配对码不正确");
+            ConnState.set(this, ConnState.FAILED, why, host, "");
+            report("连接失败：" + why);
+            return null;
+        }
+        tvName = r.optString("tv", host);
+        boolean bin = r.optInt("v", 1) >= 2 && r.optBoolean("bin", false);
+        RuntimeLog.event("PROTO", "协商结果 手机v=" + Protocol.VERSION
+                + " 电视v=" + r.optInt("v", 1) + " bin=" + bin);
+        control.setBinary(bin);
+        ConnState.set(this, ConnState.CONNECTED, "配对成功 · 协议 v" + r.optInt("v", 1), host, tvName);
+        LinkStatus.mark(this, LinkStatus.PAIR, true, "v" + r.optInt("v", 1));
+        report("已连接电视：" + tvName);
+        return r;
+    }
+
+    private void runConnect() {
+        try {
+            JSONObject r = connectAndHello();
+            if (r != null) RuntimeLog.event("CONN", "独立连接动作完成，状态=已连接，未启动任何投屏");
+        } catch (Exception e) {
+            RuntimeLog.e("CONN", "连接动作异常: " + e);
+            ConnState.set(this, ConnState.FAILED, e.getMessage() == null ? "连接异常" : e.getMessage(), host, "");
+        }
+        // 不 stopSelf：前台服务与唯一控制通道要留着给「开始投屏」复用
+    }
+
+    private void runStart() {
+        try {
+            JSONObject hello = connectAndHello();
+            if (hello == null) throw new Exception(ConnState.detail());
+            CastState.transition(this, CastState.Phase.STARTING, "协议 v" + hello.optInt("v", 1),
+                    "建立视频通道并启动编码器", "导出全部日志");
+            int tvV = hello.optInt("v", 1);
+            boolean bin = control.isBinary();
             CastState.transition(this, CastState.Phase.STARTING, "协议 v" + tvV + (bin ? " 二进制控制消息" : " JSON 兼容"),
                     "建立视频通道并启动编码器", "导出全部日志");
-            LinkStatus.mark(this, LinkStatus.PAIR, true, "v" + tvV + (bin ? " 二进制" : " JSON"));
             report(bin ? "控制协议 v" + tvV + "（二进制控制消息）" : "控制协议 v1（JSON 兼容）");
 
             control.send(new JSONObject().put("cmd", "start")
@@ -266,62 +306,25 @@ public class CastService extends Service {
             report("H.264 编码器已启动");
             LinkStatus.mark(this, LinkStatus.ENCODER, true, w + "x" + h + "@" + fps);
 
-            if (needProjection) {
-                if (projectionData == null) throw new Exception("缺少共享授权：请重新点【开始投屏】并在系统框里选择");
-                // Android 14+：getMediaProjection 必须在 mediaProjection 类型 FGS 运行期间调用
-                projection = mpm.getMediaProjection(Activity.RESULT_OK, projectionData);
-                if (projection == null) throw new Exception("系统未授予共享令牌");
-                projectionCb = new MediaProjection.Callback() {
-                    @Override public void onStop() {
-                        main.post(() -> fail("共享已被系统停止（可从快捷设置撤销）"));
-                    }
-                    // Android 14(API 34) 应用屏幕共享回调：捕获区域变化 / 被别的应用完全遮住时
-                    // 系统允许宿主在输出 Surface 上调整或隐藏内容，别继续发无效帧。
-                    @Override public void onCapturedContentResize(int width, int height) {
-                        main.post(() -> {
-                            w = width; h = height;
-                            if (encoder != null) encoder.requestSync();
-                            broadcast("正在投屏", "共享区域变为 " + width + "×" + height);
-                        });
-                    }
-                    @Override public void onCapturedContentVisibilityChanged(boolean visible) {
-                        if (!visible && videoOut != null) {
-                            try { Protocol.writeFrame(videoOut, Protocol.T_HEARTBEAT, new byte[0], 0, 0); }
-                            catch (IOException ignored) {}
-                        }
-                    }
-                };
-                projection.registerCallback(projectionCb, new Handler(Looper.getMainLooper()));
-                // 用户在系统框选「共享某个应用」时，这里只捕获那个应用窗口：
-                // 系统只把所选应用的内容投到这块 Surface，手机主屏与前台完全不受影响。
-                mirror = projection.createVirtualDisplay("lancast-capture", w, h, dpi,
-                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null);
-                if (mirror == null) throw new Exception("系统共享虚拟屏创建失败");
-                report("MediaProjection 共享屏已建立");
-                LinkStatus.mark(this, LinkStatus.ENCODER, true, "系统共享授权已获得");
-                if (audio) encoder.startAudio(projection, sink);
-            } else {
-                // Shizuku / shell 可信虚拟屏：代码内可随时 am start --display 换应用
-                vscreen = new VirtualScreen(this);
-                int id = vscreen.create(surface, w, h, dpi);
-                if (id < 0) {
-                    String diag = Privilege.exec("__lancast_diag__");
-                    throw new Exception("可信后台屏建不起来（" + shortDiag(diag)
-                            + "）。可改用默认的【单应用共享投屏】，免 Shizuku");
-                }
-                if (!vscreen.isShellMode()) {
-                    RuntimeLog.e("VSCREEN", "shell 可信虚拟屏不可用，回退成公开屏；"
-                            + "系统 API " + Build.VERSION.SDK_INT
-                            + " Shizuku=" + Privilege.describe());
-                    LinkStatus.mark(this, LinkStatus.CAST, false, "后台虚拟屏不可用");
-                    throw new Exception("只拿到不可信公开屏（当前系统不支持后台虚拟屏），请切回【单应用共享投屏】");
-                }
-                if (component == null || component.isEmpty()) component = resolveComponent(pkg);
-                if (component == null) throw new Exception("找不到该应用的启动入口");
-                if (!launchOnDisplay(id, pkg, component))
-                    throw new Exception("应用未能落到后台屏（am start --display 失败，Android 15 QPR2 可能已收回 shell 权限）");
-                report("可信后台屏 + 落点校验通过");
+            // 后台投屏唯一链路：编码器输入 Surface 直接作为可信虚拟屏的输出。
+            // 目标应用画到这块屏上即被 H.264 编码，主屏完全不受影响，换台就是重新 am start。
+            vscreen = new VirtualScreen(this);
+            int id = vscreen.create(surface, w, h, dpi);
+            if (id < 0) {
+                String diag = Privilege.exec("__lancast_diag__");
+                throw new Exception("可信后台屏建不起来（" + shortDiag(diag) + "）");
             }
+            if (!vscreen.isShellMode()) {
+                RuntimeLog.e("VSCREEN", "shell 可信虚拟屏不可用；系统 API " + Build.VERSION.SDK_INT
+                        + " Shizuku=" + Privilege.describe());
+                LinkStatus.mark(this, LinkStatus.CAST, false, "后台虚拟屏不可用");
+                throw new Exception("只拿到不可信公开屏：" + shortDiag(Privilege.exec("__lancast_diag__")));
+            }
+            if (component == null || component.isEmpty()) component = resolveComponent(pkg);
+            if (component == null) throw new Exception("找不到该应用的启动入口");
+            if (!launchOnDisplay(id, pkg, component))
+                throw new Exception("应用未能落到后台屏（am start --display 失败，看导出日志的 diag 段）");
+            report("可信后台屏 + 落点校验通过");
 
             casting = true;
             CastState.transition(this, CastState.Phase.CASTING, "画面已上屏（" + mode + " / " + label + "）",
@@ -359,10 +362,6 @@ public class CastService extends Service {
     private void injectKey(int key) {
         if (key <= 0 || key == KeyEvent.KEYCODE_HOME) return;
         if (!casting) { hintNotCasting("按键遥控"); return; }
-        if (!"app".equals(mode) || vscreen == null) {
-            broadcast("提示", "整屏模式请直接在手机上操作");
-            return;
-        }
         final int displayId = vscreen.id();
         if (displayId < 0) return;
         new Thread(() -> {
@@ -495,39 +494,22 @@ public class CastService extends Service {
         if (!casting) { broadcast("提示", "请先开始投屏"); return; }
         if (p == null || p.isEmpty()) return;
         if (comp == null || comp.isEmpty()) comp = resolveComponent(p);
-        if ("app".equals(mode)) {
-            int id = vscreen != null ? vscreen.id() : -1;
-            if (id < 0 || comp == null) { broadcast("切换失败", "后台独立屏不可用"); return; }
-            final String c = comp;
-            new Thread(() -> {
-                boolean ok = launchOnDisplay(id, p, c);
-                main.post(() -> {
-                    if (!ok) { broadcast("切换失败", "Shizuku 命令未成功"); return; }
-                    pkg = p; label = l; component = c;
-                    Config.pushRecent(this, p, l, c);
-                    if (encoder != null) encoder.requestSync();
-                    try { control.send(new JSONObject().put("cmd", "switch").put("pkg", p).put("label", l)); }
-                    catch (Exception ignored) {}
-                    updateNotification();
-                    broadcast("正在投屏", l + " → " + tvName);
-                });
-            }, "lancast-switch").start();
-        } else if ("share".equals(mode)) {
-            // Android 14 应用屏幕共享：被捕获的应用只能由用户在系统对话框里选定，
-            // 代码不能指定（AOSP isCallerAllowedToLaunchOnDisplay / T7 实测）。
-            // 所以「换台」= 重新走一次开始投屏，在系统框里选另一个应用。
-            broadcast("换台提示", "系统限制：请重新点【开始投屏】，在共享框里选「共享某个应用」→ " + l);
-        } else {
-            try {
-                Intent it = getPackageManager().getLaunchIntentForPackage(p);
-                if (it != null) { it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(it); }
-            } catch (Exception ignored) {}
-            pkg = p; label = l;
-            try { control.send(new JSONObject().put("cmd", "switch").put("pkg", p).put("label", l)); }
-            catch (Exception ignored) {}
-            updateNotification();
-            broadcast("整屏模式", "手机前台已切到 " + l);
-        }
+        int id = vscreen != null ? vscreen.id() : -1;
+        if (id < 0 || comp == null) { broadcast("切换失败", "后台独立屏不可用"); return; }
+        final String c = comp;
+        new Thread(() -> {
+            boolean ok = launchOnDisplay(id, p, c);
+            main.post(() -> {
+                if (!ok) { broadcast("切换失败", "am start --display 未成功"); return; }
+                pkg = p; label = l; component = c;
+                Config.pushRecent(this, p, l, c);
+                if (encoder != null) encoder.requestSync();
+                try { control.send(new JSONObject().put("cmd", "switch").put("pkg", p).put("label", l)); }
+                catch (Exception ignored) {}
+                updateNotification();
+                broadcast("正在投屏", l + " → " + tvName);
+            });
+        }, "lancast-switch").start();
     }
 
     private void nextApp() {
@@ -607,7 +589,7 @@ public class CastService extends Service {
     /**
      * 对齐 scrcpy Controller.resetVideo()：只换下游视频通道，编码器与虚拟屏不动。
      * sink 每帧读取最新的 videoOut，所以换 socket 后编码流自动接上，不需要重启编码器、
-     * 不需要重新授权 MediaProjection、不需要用户点任何按钮。
+     * 不需要重新授权、不需要用户点任何按钮。
      */
     private void openVideoSocket() throws IOException {
         Socket s = new Socket();
@@ -653,12 +635,7 @@ public class CastService extends Service {
         watchdogOn = false;
         castReadyAt = 0;
         if (encoder != null) encoder.stop();
-        try { if (mirror != null) mirror.release(); } catch (Exception ignored) {}
         if (vscreen != null) vscreen.release();
-        try { if (projection != null && projectionCb != null) projection.unregisterCallback(projectionCb); }
-        catch (Exception ignored) {}
-        try { if (projection != null) projection.stop(); } catch (Exception ignored) {}
-        projectionCb = null;
         if (control != null && tellTv) {
             try { control.send(new JSONObject().put("cmd", "stop")); } catch (Exception ignored) {}
         }
@@ -666,8 +643,8 @@ public class CastService extends Service {
         catch (Exception ignored) {}
         if (control != null) control.close();
         try { if (videoSocket != null) videoSocket.close(); } catch (Exception ignored) {}
-        videoOut = null; videoSocket = null; encoder = null; mirror = null;
-        vscreen = null; projection = null; control = null;
+        videoOut = null; videoSocket = null; encoder = null;
+        vscreen = null; control = null;
         if (starter != null) starter.interrupt();
     }
 

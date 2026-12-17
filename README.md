@@ -85,6 +85,26 @@ Shizuku 官方介绍里明确写过传统做法的缺点："其中每个『执�
 
 **构建容错**：GitHub 共享 runner 常被 Maven Central `429 Too Many Requests` 限流，而 `jsr305-3.0.2.pom` 是 Shizuku/androidx 传递进来的编译期注解库、运行时用不到。1.6 在 `app/build.gradle` 用 `configurations.configureEach { exclude ... }` 直接不解析它，并在 `gradle.properties` 设 Gradle 内部退避（10 次、初始 500ms）；workflow 只在日志命中限流特征时条件重试并退避，真实编译错误立即失败、不重试。环境抖动不再伪装成代码错误，也不需要重推代码。
 
+## 2.0：只做后台投屏，把连接键、状态回显和宫格补齐
+
+**先认错**：1.9 我用 `Capability` 把 Shizuku 后台虚拟屏从选项里删了，默认走 MediaProjection「共享某个应用」——用户点开始投屏弹的是系统共享框，根本不是后台投屏；而且首页**没有连接键、也看不出已连接还是没连接**，发现逻辑只是悄悄把 IP 填进设置页输入框。用户给的 Claude 版基线里，首屏就是「Shizuku 已就绪」绿点 + 电视卡（重新搜索 / 手动输入 IP）+ 4 列应用宫格。
+
+**唯一链路写死**：`Shizuku UserService(shell) → 可信虚拟屏 → am start --display N → 编码器输入 Surface → H.264 → 电视解码`。`MediaProjection`、系统共享框、「共享某个应用」「整个屏幕」、应用内声音捕获、模式切换按钮、Capability 裁剪全部删干净；`mode` 固定 `app`，`Config` 默认 `app`，manifest 不再声明 mediaProjection 前台服务类型与 RECORD_AUDIO。点应用图标就投，投屏中点另一个就换台。
+
+**连接键与状态回显（抄基线）**
+- 新增 `ConnState`（未连接 / 连接中 / 已连接 / 连接失败）作为单一事实源，落盘并广播；首屏电视卡用彩色圆点 + 一行结论常显，切页、重开 App 都读同一份事实。
+- `ACTION_CONNECT` 独立动作：只握控制通道 + hello 配对，不碰编码器；`runStart` 复用同一段 `connectAndHello()`。修掉一个真因：电视端 `ControlServer` 每 accept 新 socket 就 `dropPhone()` 踢旧的，连接与投屏各开一条 `ControlClient` 必然互相踢。
+- 首屏三个并列动作：「重新搜索」「手动输入 IP」「连接电视」。手动 IP 是一等公民对话框（IP + 配对码），点确定即连；发现列表、IP 输入框都从设置页挪到首页。
+
+**后台链路真正补上的细节（查资料所得）**
+- `ShellDisplay` 每 4 秒 `requestDisplayPower(STATE_ON)` 续亮：Mika 手机版 / agent-vscreen 明确记录虚拟屏会被判 OFF 而黑屏，只在创建时点一次不够。
+- Android 17（API 37）追加 `VIRTUAL_DISPLAY_FLAG_ALLOWS_CONTENT_MODE_SWITCH`，依据 scrcpy #7055 对桌面模式的修复。
+- `am start` 保留 `--activity-multiple-task`，不让主屏同一个 App 的 task 被挪走；落点校验仍按 RootTask 分块。
+
+**宫格**：`AppAdapter` + `item_app_grid.xml`，`GridView` 4 列，图标 54dp + 单行应用名，选中态描边，不再一列往下拉。首屏压缩为紧凑状态条 + Shizuku 条 + 电视连接卡 + 链路状态 + 开始/停止 + 宫格，宫格第一行在一屏内可见（预览图看图自查过文字 ellipsize 与边界）。
+
+**本地自己跑完**：两端 37 个 Java 源文件用 ecj + 真实 API 37 framework 真编译通过；harness 71/71 连跑 3 次；门槛新增 8 项 2.0 硬约束（唯一链路、连接键、宫格、手动 IP、续亮、A17 flag、无 MediaProjection 残留）。
+
 ## 1.9：决策前先查资料，按优秀开源骨架与官方规范反推产品
 
 这一轮不再"改一个点发一版"。先用 GitHub API 拉 scrcpy 完整服务端源码树、把 9 个核心文件下载到沙盒，逐行读实现骨架；再查 Android 官方 M3 进度指示器、TV 导览/返回按钮规范、TV 应用核对清单、Google「撰写切实可行的错误消息」、以及 scrcpy 的 `ADD_TRUSTED_DISPLAY` issue。**先有资料，再反推该改什么**：

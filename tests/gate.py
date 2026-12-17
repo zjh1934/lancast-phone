@@ -73,6 +73,11 @@ def strip_comments_and_strings(s):
     return "".join(out)
 
 
+def code_only(s):
+    """去注释/字符串后判定真实代码，避免把说明性文字当成残留（W8）。"""
+    return strip_comments_and_strings(s)
+
+
 def syntax_gate():
     import javalang
     files = java_files()
@@ -232,6 +237,7 @@ def feature_gate():
                 "btn_clear_logs", "tv_log_info"):
         check("布局含 " + rid, 'android:id="@+id/' + rid + '"' in lay)
     svc = txt(ph + "/app/src/main/java/com/lancast/phone/CastService.java")
+    svcc = code_only(svc)   # 仅用于"无前台投屏代码残留"判定
     check("手机端接收 log_chunk/log_end", '"log_chunk".equals(cmd)' in svc
           and '"log_end".equals(cmd)' in svc and "ACTION_GET_LOGS" in svc)
     check("手机端有导出合并文本", "二、电视接收端回传日志" in
@@ -269,9 +275,11 @@ def feature_gate():
     check("码流中断分类（刚上屏就断 ≠ 检查 WiFi）",
           "streamBroken(IOException" in svc and "视频写入失败" in svc and "自动" in svc)
     check("协议文案随协商版本", '"控制协议 v" + tvV' in svc)
-    ma = txt(ph + "/app/src/main/java/com/lancast/phone/MainActivity.java")
-    check("app 模式按能力裁剪而非白点", "Capability.backgroundDisplayLikely" in ma
-          and "rb_app" in ma and "modes()" in ma)
+    ma = code_only(txt(ph + "/app/src/main/java/com/lancast/phone/MainActivity.java"))
+    check("2.0 只留后台投屏唯一链路（删净前台/整屏投屏）",
+          "Capability" not in ma and "MediaProjection" not in svcc
+          and "createScreenCaptureIntent" not in ma and "rb_app" not in ma
+          and 'Config.mode' not in ma)
     check("遥控页未投屏有反馈且不刷屏",
           "lastTouchHintAt" in ma and "hintNotCasting" in svc and "setRemoteEnabled" in ma)
     for r, pkg_ in ((ph, "com/lancast/phone"), (tv, "com/lancast/tv")):
@@ -281,16 +289,29 @@ def feature_gate():
     check("电视端连上就自动回传（不必找按钮）",
           "void onHelloOk()" in tcs and "autoPushLogs()" in tsv and "autoLogSent" in tsv)
     check("电视端返回键用确认对话框（对齐电视导览规范）",
-          "AlertDialog" in tma and "退出幻屏？" in tma
+          "AlertDialog" in tma and "退出后台投屏？" in tma
           and "是，退出" in tma and "lastBackMs" not in tma)
     check("解码器异常也进日志", "视频解码器启动失败" in
           txt(tv + "/app/src/main/java/com/lancast/tv/Decoder.java"))
 
     # ---- 1.9：决策前查资料 → 对齐实现骨架与官方规范 → 反推产品决策 ----
-    check("Capability 能力探测存在",
-          os.path.exists(ph + "/app/src/main/java/com/lancast/phone/Capability.java")
-          and "Capability.backgroundDisplayLikely" in ma
-          and "rb_app" in ma)
+    check("连接键与状态回显（ConnState + ACTION_CONNECT）",
+          os.path.exists(ph + "/app/src/main/java/com/lancast/phone/ConnState.java")
+          and "ACTION_CONNECT" in svc and "connectTv()" in ma
+          and 'android:id="@+id/btn_connect"' in lay
+          and 'android:id="@+id/tv_conn"' in lay)
+    check("应用宫格而非一列", 'android:numColumns="4"' in lay
+          and os.path.exists(ph + "/app/src/main/res/layout/item_app_grid.xml")
+          and "item_app_grid" in txt(ph + "/app/src/main/java/com/lancast/phone/AppAdapter.java"))
+    check("手动输入 IP 是一等公民", "manualIpDialog()" in ma
+          and 'android:id="@+id/btn_manual_ip"' in lay)
+    check("后台虚拟屏每 4 秒续亮", "startKeepAlive" in
+          txt(ph + "/app/src/main/java/com/lancast/phone/ShellDisplay.java"))
+    check("Android 17 内容模式标志", "F_ALLOWS_CONTENT_MODE_SWITCH" in
+          txt(ph + "/app/src/main/java/com/lancast/phone/ShellDisplay.java"))
+    check("无 MediaProjection 前台投屏残留", "MediaProjection" not in svcc
+          and "MediaProjection" not in code_only(
+              txt(ph + "/app/src/main/java/com/lancast/phone/Encoder.java")))
     check("显式状态机（对齐 AsyncProcessor/TerminationListener）",
           os.path.exists(ph + "/app/src/main/java/com/lancast/phone/CastState.java")
           and svc.count("CastState.transition") >= 5)

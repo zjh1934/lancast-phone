@@ -576,8 +576,27 @@ def skeleton_gate():
               'RuntimeLog.e("PROTO"' in tsv and 'protocol\\\":true' in tsv)
     ok &= log("电视端控制消息层协议错分类", 'RuntimeLog.e("PROTO"' in tcs)
     ok &= log("解码异常主动请求恢复", "onFatal" in dec and "reset_video" in tsv)
-    ok &= log("能力探测：给不了的模式不出现",
-              "Capability.backgroundDisplayLikely" in txt(os.path.join(ph, "MainActivity.java")))
+    def code(x):
+        # 注释里提到"已删除 MediaProjection"不算残留，判定只看真实代码
+        import re
+        x = re.sub(r'/\*.*?\*/', '', x, flags=re.S)
+        return "\n".join(l.split('//')[0] for l in x.splitlines())
+    ma = code(txt(os.path.join(ph, "MainActivity.java")))
+    cs = code(txt(os.path.join(ph, "CastService.java")))
+    sd = code(txt(os.path.join(ph, "ShellDisplay.java")))
+    lay = txt(os.path.join(phone_root, "app/src/main/res/layout/activity_main.xml"))
+    ok &= log("2.0 只留后台投屏唯一链路",
+              "Capability" not in ma and "MediaProjection" not in cs
+              and "createScreenCaptureIntent" not in ma and '"app"' in cs)
+    ok &= log("连接键与状态回显存在（不是只发现）",
+              "ACTION_CONNECT" in cs and "connectTv()" in ma
+              and 'android:id="@+id/btn_connect"' in lay and "ConnState.dot" in ma)
+    ok &= log("应用宫格", 'android:numColumns="4"' in lay
+              and "item_app_grid" in txt(os.path.join(ph, "AppAdapter.java")))
+    ok &= log("虚拟屏每 4 秒续亮（Mika 手机版）",
+              "startKeepAlive" in sd and "Thread.sleep(4000)" in sd)
+    ok &= log("Android 17 内容模式标志（scrcpy #7055）",
+              "F_ALLOWS_CONTENT_MODE_SWITCH" in sd)
     return ok
 
 

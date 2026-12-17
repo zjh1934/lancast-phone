@@ -25,7 +25,7 @@ public final class Config {
     public static int fpsIndex(Context c) { return p(c).getInt("fps", 0); }
     public static int bitIndex(Context c) { return p(c).getInt("bit", 0); }
     public static boolean audio(Context c) { return p(c).getBoolean("audio", false); }
-    public static String mode(Context c) { return p(c).getString("mode", "share"); }
+    public static String mode(Context c) { return p(c).getString("mode", "app"); }
     public static void saveSettings(Context c, int res, int fps, int bit, boolean audio, String mode) {
         p(c).edit().putInt("res", res).putInt("fps", fps).putInt("bit", bit)
                 .putBoolean("audio", audio).putString("mode", mode).apply();

@@ -46,9 +46,13 @@ public final class ShellDisplay {
     private static final int F_OWN_FOCUS = 1 << 14;
     private static final int F_DEVICE_DISPLAY_GROUP = 1 << 15;
     private static final int F_STEAL_TOP_FOCUS_DISABLED = 1 << 16;
+    // scrcpy #7055：Android 17 的桌面模式要求显示可在"镜像/托管任务"间切换。
+    private static final int F_ALLOWS_CONTENT_MODE_SWITCH = 1 << 17;
 
     private static VirtualDisplay vd;
     private static String lastError = "";
+    private static volatile boolean keeping;
+    private static Thread keeper;
 
     /** scrcpy FakeContext：只改包名，其余委托给 systemContext。 */
     static final class FakeContext extends ContextWrapper {
@@ -68,6 +72,7 @@ public final class ShellDisplay {
         if (Build.VERSION.SDK_INT >= 34 && trusted) {
             f |= F_OWN_FOCUS | F_DEVICE_DISPLAY_GROUP | F_STEAL_TOP_FOCUS_DISABLED;
         }
+        if (Build.VERSION.SDK_INT >= 37) f |= F_ALLOWS_CONTENT_MODE_SWITCH;
         return f;
     }
 
@@ -112,6 +117,7 @@ public final class ShellDisplay {
                     vd = v;
                     int id = v.getDisplay().getDisplayId();
                     powerOn(id);
+                    startKeepAlive(id);
                     if (!trusted) lastError = "TRUSTED 被拒，已降级为不可信屏（无法在其上启动普通应用）";
                     return id;
                 } catch (Throwable t) {
@@ -146,7 +152,33 @@ public final class ShellDisplay {
         return t;
     }
 
+    /**
+     * Mika 手机版 / agent-vscreen 的关键细节：虚拟屏会被系统判为 OFF 而黑屏，
+     * 必须每 4 秒重新 requestDisplayPower(STATE_ON) 续亮一次，否则后台投屏看着"断了"。
+     */
+    private static void startKeepAlive(final int displayId) {
+        stopKeepAlive();
+        keeping = true;
+        keeper = new Thread(() -> {
+            while (keeping) {
+                try { Thread.sleep(4000); } catch (InterruptedException e) { break; }
+                if (!keeping) break;
+                powerOn(displayId);
+            }
+        }, "lancast-vd-keepalive");
+        keeper.setDaemon(true);
+        keeper.start();
+    }
+
+    private static void stopKeepAlive() {
+        keeping = false;
+        Thread t = keeper;
+        keeper = null;
+        if (t != null) t.interrupt();
+    }
+
     public static synchronized void release() {
+        stopKeepAlive();
         try { if (vd != null) vd.release(); } catch (Throwable ignored) {}
         vd = null;
     }

@@ -13,7 +13,6 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
-import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -32,8 +31,9 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.ListView;
+import android.widget.LinearLayout;
+import android.widget.GridView;
 import android.widget.ScrollView;
-import android.widget.RadioButton;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -48,20 +48,19 @@ import java.util.Locale;
 import java.util.Map;
 
 public class MainActivity extends Activity {
-    private static final int REQ_PROJECTION = 1001;
     private static final int REQ_PERM = 1002;
     private static final int REQ_SHIZUKU = 1003;
 
-    private TextView tvNet, tvShizuku, tvStatus, tvChip, tvTvName, tvAppName, tvChain, tvMode, tvLogInfo, tvLink;
+    private TextView tvNet, tvShizuku, tvStatus, tvChip, tvTvName, tvAppName, tvChain, tvLogInfo, tvLink;
+    private TextView tvConn, vConnDot, vShizukuDot;
     private Button btnLinkFix;
-    private Button btnMode;
-    private RadioButton rbShare;
     private EditText etIp, etCode, etSearch;
-    private ListView lvTv, lvApps;
+    private ListView lvTv;
+    private GridView lvApps;
     private Spinner spRes, spFps, spBit;
-    private RadioButton rbApp, rbScreen;
     private CheckBox cbAudio;
     private Button btnStart, btnStop, btnShizuku, btnManual;
+    private Button btnRescan, btnManualIp, btnConnect;
     private View cardKeys, pageCast, pageRemote, pageSettings;
     private View navCast, navRemote, navSettings;
 
@@ -73,7 +72,6 @@ public class MainActivity extends Activity {
     private Intent pendingStart;
     private long lastTouchAt, lastTouchHintAt;
     private Discovery discovery;
-    private MediaProjectionManager mpm;
 
     private final BroadcastReceiver statusReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -100,7 +98,13 @@ public class MainActivity extends Activity {
             refreshHero();
             refreshLogInfo();
             refreshLink();
+            refreshConn();
         }
+    };
+
+    /** ConnState 单一事实源广播：连接键与状态回显永远一致。 */
+    private final BroadcastReceiver connReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { refreshConn(); }
     };
 
     private void refreshHero() {
@@ -120,19 +124,20 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(0x00000000);
         getWindow().setNavigationBarColor(0x00000000);
         setContentView(R.layout.activity_main);
-        mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         bindViews();
         setupInsets();
         setupSpinners();
         setupLists();
         restore();
         Privilege.init(this);
+        ConnState.restore(this);
         discovery = new Discovery(this, this::onTvFound);
         discovery.start();
         askPermissions();
         refreshPrivilege();
         refreshLogInfo();
         refreshLink();
+        refreshConn();
         tvShizuku.postDelayed(new Runnable() {
             @Override public void run() {
                 Privilege.ensure();
@@ -155,8 +160,6 @@ public class MainActivity extends Activity {
         tvTvName = findViewById(R.id.tv_tv_name);
         tvAppName = findViewById(R.id.tv_app_name);
         tvChain = findViewById(R.id.tv_chain);
-        tvMode = findViewById(R.id.tv_mode);
-        btnMode = findViewById(R.id.btn_mode);
         tvChip.setSingleLine(true);
         tvChip.setEllipsize(TextUtils.TruncateAt.END);
         tvChip.setMaxWidth(dp(190));
@@ -168,27 +171,28 @@ public class MainActivity extends Activity {
         spRes = findViewById(R.id.sp_res);
         spFps = findViewById(R.id.sp_fps);
         spBit = findViewById(R.id.sp_bit);
-        rbShare = findViewById(R.id.rb_share);
-        rbApp = findViewById(R.id.rb_app);
-        rbScreen = findViewById(R.id.rb_screen);
         cbAudio = findViewById(R.id.cb_audio);
+        tvConn = findViewById(R.id.tv_conn);
+        vConnDot = findViewById(R.id.v_conn_dot);
+        vShizukuDot = findViewById(R.id.v_shizuku_dot);
+        btnRescan = findViewById(R.id.btn_rescan);
+        btnManualIp = findViewById(R.id.btn_manual_ip);
+        btnConnect = findViewById(R.id.btn_connect);
         btnStart = findViewById(R.id.btn_start);
         btnStop = findViewById(R.id.btn_stop);
         btnShizuku = findViewById(R.id.btn_shizuku);
         btnManual = findViewById(R.id.btn_manual);
         cardKeys = findViewById(R.id.card_keys);
         tvLogInfo = findViewById(R.id.tv_log_info);
-        RadioButton rbAppV = findViewById(R.id.rb_app);
-        if (rbAppV != null) rbAppV.setVisibility(Capability.backgroundDisplayLikely()
-                ? View.VISIBLE : View.GONE);
-        RuntimeLog.event("CAP", "后台虚拟屏可用性=" + Capability.backgroundDisplayLikely()
-                + " | " + Capability.reason());
+        RuntimeLog.event("MODE", "2.0 唯一链路：Shizuku 后台虚拟屏（无前台/整屏投屏分支）");
         tvLink = findViewById(R.id.tv_link);
         btnLinkFix = findViewById(R.id.btn_link_fix);
         btnLinkFix.setOnClickListener(v -> onLinkFix());
 
         btnStart.setOnClickListener(v -> { RuntimeLog.event("UI", "点击 开始投屏"); startCast(); });
-        btnMode.setOnClickListener(v -> cycleMode());
+        btnConnect.setOnClickListener(v -> connectTv());
+        btnRescan.setOnClickListener(v -> rescan());
+        btnManualIp.setOnClickListener(v -> manualIpDialog());
         btnStop.setOnClickListener(v -> {
             RuntimeLog.event("UI", "点击 停止投屏");
             startService(new Intent(this, CastService.class)
@@ -225,6 +229,7 @@ public class MainActivity extends Activity {
             Config.saveTv(this, chosenName, chosenIp, chosenCode);
             refreshHero();
             toast("已设定：" + chosenIp);
+            connectTv();
         });
         View touchPad = findViewById(R.id.touch_pad);
         touchPad.setOnTouchListener((v, ev) -> {
@@ -352,55 +357,6 @@ public class MainActivity extends Activity {
         label.setTextColor(on ? 0xFF7DD3FC : 0xFF94A3B8);
     }
 
-    private static final String[] MODE_LABEL = {
-        "单应用共享投屏 · 免 Shizuku", "后台虚拟屏 · 需 Shizuku", "整屏投屏 · 投当前主屏"};
-    private static final String[] MODE_HINT = {
-        "共享某个应用窗口，手机前台照常用别的软件",
-        "shell 可信虚拟屏，代码内随时换应用",
-        "投整个主屏，手机操作会同步到电视"};
-    /** 按 Capability 裁剪：本系统给不了的能力不出现在选项里（依据 scrcpy issue 与真机日志）。 */
-    private String[] modes() {
-        return Capability.backgroundDisplayLikely()
-                ? new String[]{"share", "app", "screen"}
-                : new String[]{"share", "screen"};
-    }
-
-    private String currentMode() {
-        if (rbShare != null && rbShare.isChecked()) return "share";
-        if (rbScreen != null && rbScreen.isChecked()) return "screen";
-        return "app";
-    }
-
-    private int modeIdx(String m) {
-        String[] ms = modes();
-        for (int i = 0; i < ms.length; i++) if (ms[i].equals(m)) return i;
-        return 0;
-    }
-
-    private int labelIdx(String m) {
-        String[] all = {"share", "app", "screen"};
-        for (int i = 0; i < all.length; i++) if (all[i].equals(m)) return i;
-        return 0;
-    }
-
-    private void applyMode(String m) {
-        int i = modeIdx(m);
-        rbShare.setChecked(i == 0);
-        rbApp.setChecked(i == 1);
-        rbScreen.setChecked(i == 2);
-        tvMode.setText(MODE_LABEL[labelIdx(m)]);
-        tvChain.setText("链路：" + MODE_HINT[labelIdx(m)]);
-    }
-
-    private void cycleMode() {
-        String[] ms = modes();
-        int next = (modeIdx(currentMode()) + 1) % ms.length;
-        applyMode(ms[next]);
-        Config.saveSettings(this, spRes.getSelectedItemPosition(), spFps.getSelectedItemPosition(),
-                spBit.getSelectedItemPosition(), cbAudio.isChecked(), ms[next]);
-        toast("已切到：" + MODE_LABEL[labelIdx(ms[next])]);
-    }
-
     private void setupSpinners() {
         spRes.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
                 Starter.RES_LABEL));
@@ -451,14 +407,6 @@ public class MainActivity extends Activity {
         spFps.setSelection(Config.fpsIndex(this));
         spBit.setSelection(Config.bitIndex(this));
         cbAudio.setChecked(Config.audio(this));
-        String savedMode = Config.mode(this);
-        if ("app".equals(savedMode) && !Capability.backgroundDisplayLikely()) {
-            savedMode = "share";
-            Config.saveSettings(this, spRes.getSelectedItemPosition(),
-                    spFps.getSelectedItemPosition(), spBit.getSelectedItemPosition(),
-                    cbAudio.isChecked(), "share");
-        }
-        applyMode(savedMode);
         refreshHero();
         String st = Config.lastState(this), dt = Config.lastDetail(this);
         tvStatus.setText(st);
@@ -506,13 +454,15 @@ public class MainActivity extends Activity {
 
     private void refreshPrivilege() {
         tvShizuku.setText(Privilege.describe());
+        if (vShizukuDot != null) vShizukuDot.setTextColor(
+                Privilege.hasPermission() ? 0xFF3EE0A0 : 0xFFFFB74D);
     }
 
     private void shizukuGuide() {
         if (!Privilege.available()) {
             new AlertDialog.Builder(this)
                     .setTitle("后台独立屏需要 Shizuku")
-                    .setMessage("手机装一个 Shizuku（免费开源），开启「开发者选项 → 无线调试」后按它提示启动，再回来点授权。\n\n只在【指定应用后台投屏】模式需要；【整屏投屏】模式无需它。")
+                    .setMessage("手机装一个 Shizuku（免费开源），开启「开发者选项 → 无线调试」后按它提示启动，再回来点授权。\n\n后台投屏必须借 shell 身份建一块手机里看不见的独立屏，这一步绕不开它。")
                     .setPositiveButton("打开下载页", (d, w) -> startActivity(
                             new Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/"))))
                     .setNegativeButton("稍后", null).show();
@@ -522,79 +472,111 @@ public class MainActivity extends Activity {
                     .setPositiveButton("去授权", (d, w) -> Privilege.request(REQ_SHIZUKU))
                     .setNegativeButton("取消", null).show();
         } else {
-            toast("Shizuku 已就绪，后台独立屏可用");
+            toast("Shizuku 已就绪 · 后台投屏可用");
         }
     }
 
+    /** 后台投屏唯一入口：Shizuku → 可信虚拟屏 → am start --display → H.264 → 电视。 */
     private void startCast() {
         String host = etIp.getText().toString().trim();
         if (host.isEmpty()) host = chosenIp;
         String code = etCode.getText().toString().trim();
         if (code.isEmpty()) code = chosenCode;
-        if (host.isEmpty()) { toast("先选电视或手动填 IP"); return; }
+        if (host.isEmpty()) { manualIpDialog(); return; }
         if (chosenApp == null && appAdapter.getCount() > 0)
             chosenApp = (AppEntry) appAdapter.getItem(0);
         if (chosenApp == null) { toast("应用列表还在加载"); return; }
 
-        String mode = currentMode();
-        boolean audio = cbAudio.isChecked() && !"app".equals(mode);
         Config.saveSettings(this, spRes.getSelectedItemPosition(), spFps.getSelectedItemPosition(),
-                spBit.getSelectedItemPosition(), audio, mode);
+                spBit.getSelectedItemPosition(), false, "app");
         Config.saveTv(this, chosenName == null ? "电视" : chosenName, host, code);
-
         Privilege.ensure();
-        if ("app".equals(mode) && !Privilege.hasPermission()) {
+        if (!Privilege.hasPermission()) {
             final String finalHost = host, finalCode = code;
             new AlertDialog.Builder(this)
                     .setTitle("还差一步：Shizuku 授权")
-                    .setMessage("「指定应用后台投屏」要借 shell 身份把应用放到手机里一块看不见的独立屏上，这样你才能边刷手机边让电视播。\n\n点【去授权】装好并授权；也可以改用「整屏投屏」先体验。")
+                    .setMessage("后台投屏要借 shell 身份把应用放到手机里一块看不见的独立屏上，这样你才能边刷手机边让电视播。\n\n点【去授权】在 Shizuku 里选「始终允许」。")
                     .setPositiveButton("去授权", (d, w) -> shizukuGuide())
-                    .setNeutralButton("仍要尝试", (d, w) -> doStart(finalHost, finalCode, mode, audio))
                     .setNegativeButton("取消", null).show();
             return;
         }
-        final String startHost = host, startCode = code;
-        if ("app".equals(mode) && !Capability.backgroundDisplayLikely()) {
-            new AlertDialog.Builder(this)
-                    .setTitle("这个模式在当前系统用不了")
-                    .setMessage(Capability.reason()
-                            + "。\n\n【单应用共享投屏】是系统正规入口，免 Shizuku、手机前台照常用，能直接投到电视。")
-                    .setPositiveButton("改用单应用共享并投屏", (d, w) -> {
-                        RuntimeLog.event("UI", "app 模式在 API>=35 被拦截，自动降级 share");
-                        applyMode("share");
-                        Config.saveSettings(this, spRes.getSelectedItemPosition(),
-                                spFps.getSelectedItemPosition(), spBit.getSelectedItemPosition(),
-                                cbAudio.isChecked(), "share");
-                        doStart(startHost, startCode, "share", cbAudio.isChecked());
-                    })
-                    .setNegativeButton("取消", null).show();
-            return;
-        }
-        doStart(host, code, mode, audio);
+        doStart(host, code);
     }
 
-    private void doStart(String host, String code, String mode, boolean audio) {
-        pendingStart = Starter.build(this, host, code, mode,
-                chosenApp.pkg, chosenApp.label, chosenApp.component, audio, null);
-        boolean needProjection = "share".equals(mode) || "screen".equals(mode);
-        if (needProjection) {
-            // 系统共享框是 Android 14+ 官方「只共享单个应用、可同时运行多个应用」的正规入口，
-            // 不是走错路。把下一步说清楚，用户才不会以为是投屏失败。
-            String pick = "share".equals(mode)
-                    ? "接下来在系统框里选【共享某个应用】，并选中「" + chosenApp.label
-                      + "」。\n\n选好后手机前台可以照常刷别的软件，电视只播这个应用的画面。"
-                    : "接下来在系统框里选【共享整个屏幕】。\n\n注意：整屏模式会把手机上的操作同步到电视。";
-            new AlertDialog.Builder(this)
-                    .setTitle("系统共享授权（下一步）")
-                    .setMessage(pick)
-                    .setPositiveButton("知道了，去选择", (d, w) -> {
-                        try { startActivityForResult(mpm.createScreenCaptureIntent(), REQ_PROJECTION); }
-                        catch (Exception e) { toast("无法申请共享权限：" + e.getMessage()); }
-                    })
-                    .setNegativeButton("取消", null).show();
-        } else {
-            launch();
-        }
+    private void doStart(String host, String code) {
+        pendingStart = Starter.build(this, host, code, "app",
+                chosenApp.pkg, chosenApp.label, chosenApp.component, false, null);
+        launch();
+    }
+
+    /** 「连接电视」：只握控制通道 + 配对，状态立刻回显在电视卡上。 */
+    private void connectTv() {
+        String host = etIp.getText().toString().trim();
+        if (host.isEmpty()) host = chosenIp;
+        String code = etCode.getText().toString().trim();
+        if (code.isEmpty()) code = chosenCode;
+        if (host.isEmpty()) { manualIpDialog(); return; }
+        chosenIp = host; chosenCode = code;
+        Config.saveTv(this, chosenName == null ? "电视" : chosenName, host, code);
+        RuntimeLog.event("UI", "点击【连接电视】host=" + host);
+        startForegroundService(new Intent(this, CastService.class)
+                .setAction(CastService.ACTION_CONNECT)
+                .putExtra("host", host).putExtra("code", code));
+        refreshConn();
+    }
+
+    private void rescan() {
+        RuntimeLog.event("UI", "点击【重新搜索】");
+        tvs.clear(); tvAdapter.clear(); tvAdapter.notifyDataSetChanged();
+        tvNet.setText("正在搜索局域网电视…");
+        if (discovery != null) discovery.stop();
+        discovery = new Discovery(this, this::onTvFound);
+        discovery.start();
+        toast("正在重新搜索");
+    }
+
+    /** 手动输入 IP 是对照 Claude 版设备配对的一等公民入口，不藏在设置页。 */
+    private void manualIpDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(12), dp(20), dp(4));
+        final EditText ip = new EditText(this);
+        ip.setHint("电视 IP，如 192.168.31.66");
+        ip.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        ip.setText(etIp.getText().toString());
+        final EditText cd = new EditText(this);
+        cd.setHint("配对码（电视屏幕上的 6 位数字）");
+        cd.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        cd.setText(etCode.getText().toString());
+        box.addView(ip); box.addView(cd);
+        ip.setSelection(ip.getText().length());
+        new AlertDialog.Builder(this)
+                .setTitle("手动输入电视 IP")
+                .setMessage("两台设备连同一个 Wi-Fi；IP 与配对码在电视端 App 首页大字显示。")
+                .setView(box)
+                .setPositiveButton("连接", (d, w) -> {
+                    String h = ip.getText().toString().trim();
+                    String c = cd.getText().toString().trim();
+                    if (h.isEmpty()) { toast("请填电视 IP"); return; }
+                    etIp.setText(h); etCode.setText(c);
+                    chosenIp = h; chosenCode = c; chosenName = "手动电视";
+                    Config.saveTv(this, chosenName, h, c);
+                    refreshHero();
+                    connectTv();
+                })
+                .setNegativeButton("取消", null).show();
+    }
+
+    /** 状态圆点 + 一行结论：未连接 / 连接中 / 已连接 / 连接失败，永远看得见。 */
+    private void refreshConn() {
+        if (tvConn == null) return;
+        int st = ConnState.get();
+        vConnDot.setTextColor(ConnState.dot(st));
+        tvConn.setText(ConnState.label(st) + (st == ConnState.CONNECTED
+                ? " · " + (ConnState.tv().isEmpty() ? ConnState.host() : ConnState.tv())
+                : (ConnState.detail().isEmpty() ? "" : " · " + ConnState.detail())));
+        btnConnect.setText(st == ConnState.CONNECTED ? "重新连接" : "连接电视");
+        tvTvName.setText(ConnState.summary());
     }
 
     private void launch() {
@@ -608,12 +590,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req == REQ_PROJECTION) {
-            if (res == RESULT_OK && data != null) {
-                pendingStart.putExtra("projection_data", data);
-                launch();
-            } else toast("已取消录屏授权");
-        } else if (req == LogExport.REQ_SAVE_AS) {
+        if (req == LogExport.REQ_SAVE_AS) {
             if (res == RESULT_OK && data != null && data.getData() != null)
                 toast(LogExport.writeTo(this, data.getData()) ? "已另存为日志" : "另存失败");
         }
@@ -636,27 +613,19 @@ public class MainActivity extends Activity {
         String ad = CastState.userMessage()[1];
         if (ad.isEmpty()) { btnLinkFix.setVisibility(View.GONE); return; }
         btnLinkFix.setVisibility(View.VISIBLE);
-        if (ad.contains("切回单应用共享")) btnLinkFix.setText("一键修复：切回单应用共享");
-        else if (ad.contains("拉取电视日志")) btnLinkFix.setText("拉取电视日志 · 带回电视端异常");
+        if (ad.contains("拉取电视日志")) btnLinkFix.setText("拉取电视日志 · 带回电视端异常");
         else btnLinkFix.setText("按建议重试一次");
     }
 
     private void onLinkFix() {
         String ad = CastState.userMessage()[1];
         RuntimeLog.event("UI", "点击状态卡修复按钮 advice=" + ad);
-        if (ad.contains("切回单应用共享")) {
-            applyMode("share");
-            Config.saveSettings(this, spRes.getSelectedItemPosition(),
-                    spFps.getSelectedItemPosition(), spBit.getSelectedItemPosition(),
-                    cbAudio.isChecked(), "share");
-            toast("已切回【单应用共享投屏】，点【开始投屏】即可");
-            btnLinkFix.setVisibility(View.GONE);
-        } else if (ad.contains("拉取电视日志")) {
+        if (ad.contains("拉取电视日志")) {
             startService(new Intent(this, CastService.class)
                     .setAction(CastService.ACTION_GET_LOGS));
             toast("正在拉取电视日志…看首页连接状态卡");
         } else {
-            startCast();
+            connectTv();
         }
     }
 
@@ -675,9 +644,6 @@ public class MainActivity extends Activity {
                 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                    != PackageManager.PERMISSION_GRANTED)
             p.add(android.Manifest.permission.POST_NOTIFICATIONS);
-        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
-                != PackageManager.PERMISSION_GRANTED)
-            p.add(android.Manifest.permission.RECORD_AUDIO);
         if (!p.isEmpty()) requestPermissions(p.toArray(new String[0]), REQ_PERM);
     }
 
@@ -687,6 +653,9 @@ public class MainActivity extends Activity {
             registerReceiver(statusReceiver, new IntentFilter(CastService.ACTION_STATUS),
                     Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(statusReceiver, new IntentFilter(CastService.ACTION_STATUS));
+        if (Build.VERSION.SDK_INT >= 33)
+            registerReceiver(connReceiver, new IntentFilter(ConnState.ACTION), Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(connReceiver, new IntentFilter(ConnState.ACTION));
         String st = Config.lastState(this), dt = Config.lastDetail(this);
         if (!CastService.isCasting()) {
             tvStatus.setText(st);
@@ -701,10 +670,12 @@ public class MainActivity extends Activity {
         setRemoteEnabled(casting);
         refreshLogInfo();
         refreshLink();
+        refreshConn();
     }
 
     @Override protected void onPause() {
         try { unregisterReceiver(statusReceiver); } catch (Exception ignored) {}
+        try { unregisterReceiver(connReceiver); } catch (Exception ignored) {}
         super.onPause();
     }
 

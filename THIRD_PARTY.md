@@ -63,6 +63,17 @@
 | scrcpy `PositionMapper` / `PointersState` | 拒绝尺寸不匹配的过期位置事件、多点状态 | 坐标先 clamp 到 0~1 再乘当前 `w/h`，`onCapturedContentResize` 更新尺寸；MOVE 限流 30ms |
 | scrcpy `ControlMessageReader` / `app/src/control_msg.c` | 一字节 type + 大端定长字段、未知类型抛协议错 | 两端 `toJson` 补齐 `TYPE_INJECT_TOUCH` / `TYPE_INJECT_KEYCODE`；`chain_sim.control_message_gate()` 做字段往返与未知 type 拒绝校验 |
 
+## 2.0 决策前查资料：后台投屏唯一链路与设备配对
+
+| 来源 | 读到的细节 | 落点 |
+|---|---|---|
+| 用户给的 Claude 版基线截图 | 首屏 Shizuku 绿点 + 电视卡（重新搜索 / 手动输入 IP）+ 4 列应用宫格；电视端大字显示 IP/配对码/设备名 | `ConnState` + `ACTION_CONNECT` + 首屏连接卡 + `GridView` 4 列；电视端文案对齐 |
+| Mika 手机版 [#618 / #614]、agent-vscreen | shell 身份建隐藏屏、每 4 秒续亮、`am start --display N`、`input -d N`；`OWN_FOCUS + STEAL_TOP_FOCUS_DISABLED` 不抢主屏焦点 | `ShellDisplay.startKeepAlive()`；保留既有 flag 分级 |
+| scrcpy #7055（Android 17 桌面模式） | API 37 需 `FLAG_ALLOWS_CONTENT_MODE_SWITCH`，否则 launcher/desk 不开 | `F_ALLOWS_CONTENT_MODE_SWITCH` |
+| scrcpy issue #6130 / Google Issue Tracker | A15 QPR2 曾收回 shell 的 `ADD_TRUSTED_DISPLAY`，A16 起加回（Won't Fix / Intended Behavior） | **撤销 1.9 的 `Capability` 裁剪**：能跑的路不该因"可能失败"就从选项里删掉 |
+| Android Developers「本地网络权限」 | A17 起局域网 UDP/TCP/NsdManager 需本地网络权限；系统选择器路径可免 | 保留「手动输入 IP」直达路径与 UDP+NSD 双发现 |
+| scrcpy `ControlServer`/`DesktopConnection` 单连接归属 | 新 socket 会踢掉旧连接 | `connectAndHello()` 单一 `control`，连接与投屏复用同一条 |
+
 ## 1.9 决策前查资料：骨架与官方规范
 
 **先查再改**：GitHub API `git/trees/master?recursive=1` 拉 scrcpy 90 个服务端文件，下载 9 个核心实现到沙盒 `_ref/scrcpy/` 逐行读（`Server.java`、`AsyncProcessor.java`、`Device.java`、`NewDisplayCapture.java`、`Controller.java`、`DesktopConnection.java`、`SurfaceEncoder.java`、`ControlMessageReader.java`、`Ln.java`）。

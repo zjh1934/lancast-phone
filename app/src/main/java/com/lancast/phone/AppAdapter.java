@@ -11,6 +11,7 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
 
+/** 宫格应用选择器：图标 + 应用名，点一下就决定电视放什么（投屏中即换台）。 */
 public class AppAdapter extends BaseAdapter {
     private final LayoutInflater inf;
     private List<AppEntry> all = new ArrayList<>();
@@ -41,14 +42,14 @@ public class AppAdapter extends BaseAdapter {
     @Override public long getItemId(int p) { return p; }
 
     @Override public View getView(int p, View v, ViewGroup parent) {
-        if (v == null) v = inf.inflate(R.layout.item_app, parent, false);
+        if (v == null) v = inf.inflate(R.layout.item_app_grid, parent, false);
         AppEntry e = shown.get(p);
         ((ImageView) v.findViewById(R.id.iv_icon)).setImageDrawable(e.icon);
-        ((TextView) v.findViewById(R.id.tv_name)).setText(e.label);
-        ((TextView) v.findViewById(R.id.tv_pkg)).setText(e.pkg);
-        v.setBackgroundColor(p == selected ? 0x1F38BDF8 : 0x00000000);
-        ((TextView) v.findViewById(R.id.tv_name)).setTextColor(
-                p == selected ? 0xFF7DD3FC : 0xFFE2E8F0);
+        TextView name = v.findViewById(R.id.tv_name);
+        name.setText(e.label);
+        name.setTextColor(p == selected ? 0xFF7DD3FC : 0xFFE2E8F0);
+        View cell = v.findViewById(R.id.cell);
+        cell.setBackgroundResource(p == selected ? R.drawable.bg_card_selected : R.drawable.bg_card);
         return v;
     }
 }
