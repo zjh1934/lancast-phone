@@ -53,6 +53,7 @@ public class CastService extends Service {
     private int w = 1280, h = 720, fps = 30, bitrate = 4000000, dpi = 320;
     private boolean audio, needProjection;
     private Intent projectionData;
+    private MediaProjection.Callback projectionCb;
 
     private ControlClient control;
     private Socket videoSocket;
@@ -138,7 +139,12 @@ public class CastService extends Service {
             dpi = i.getIntExtra("dpi", 320);
             audio = i.getBooleanExtra("audio", false);
             projectionData = (Intent) i.getParcelableExtra("projection_data");
-            needProjection = "screen".equals(mode) || audio;
+            // 三种链路：
+            //  share  = MediaProjection「共享某个应用」，手机前台照常用（默认，免 Shizuku）
+            //  screen = MediaProjection「整个屏幕」
+            //  app    = Shizuku/shell 可信虚拟屏 + am start --display，代码内可随时换台
+            needProjection = "share".equals(mode) || "screen".equals(mode);
+            if (!needProjection) audio = false; // 声音需要投影令牌，app 模式不弹框
             startFg(needProjection);
             starter = new Thread(this::runStart, "lancast-start");
             starter.setDaemon(true);
@@ -166,6 +172,7 @@ public class CastService extends Service {
         try {
             control = new ControlClient();
             if (!control.connect(host, controlCb)) throw new Exception("连不上电视，检查 IP 和同一 WiFi");
+            report("控制通道已连接，正在校验配对码");
             control.send(new JSONObject().put("cmd", "hello").put("code", code)
                     .put("device", Build.MODEL).put("v", Protocol.VERSION));
             JSONObject r = control.waitFor("status", 6000);
@@ -179,7 +186,8 @@ public class CastService extends Service {
                     .put("mode", mode).put("pkg", pkg).put("label", label));
             JSONObject ready = control.waitFor("ready", 6000);
             if (ready == null || !"ready".equals(ready.optString("cmd")))
-                throw new Exception("电视解码器未就绪，可降低分辨率重试");
+                throw new Exception("电视未就绪：" + (ready == null ? "无响应" : ready.optString("msg", "未知")) );
+            report("电视已就绪，建立视频通道");
 
             videoSocket = new Socket();
             videoSocket.connect(new InetSocketAddress(host, Protocol.VIDEO_PORT), 5000);
@@ -193,27 +201,42 @@ public class CastService extends Service {
             };
             encoder = new Encoder();
             Surface surface = encoder.startVideo(w, h, fps, bitrate, sink);
+            report("H.264 编码器已启动");
 
-            if ("screen".equals(mode)) {
-                if (projectionData == null) throw new Exception("缺少录屏授权");
+            if (needProjection) {
+                if (projectionData == null) throw new Exception("缺少共享授权：请重新点【开始投屏】并在系统框里选择");
+                // Android 14+：getMediaProjection 必须在 mediaProjection 类型 FGS 运行期间调用
                 projection = mpm.getMediaProjection(Activity.RESULT_OK, projectionData);
-                mirror = projection.createVirtualDisplay("lancast-mirror", w, h, dpi,
+                if (projection == null) throw new Exception("系统未授予共享令牌");
+                projectionCb = new MediaProjection.Callback() {
+                    @Override public void onStop() {
+                        main.post(() -> fail("共享已被系统停止（可从快捷设置撤销）"));
+                    }
+                };
+                projection.registerCallback(projectionCb, new Handler(Looper.getMainLooper()));
+                // 用户在系统框选「共享某个应用」时，这里只捕获那个应用窗口：
+                // 系统只把所选应用的内容投到这块 Surface，手机主屏与前台完全不受影响。
+                mirror = projection.createVirtualDisplay("lancast-capture", w, h, dpi,
                         DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null);
+                if (mirror == null) throw new Exception("系统共享虚拟屏创建失败");
+                report("MediaProjection 共享屏已建立");
+                if (audio) encoder.startAudio(projection, sink);
             } else {
+                // Shizuku / shell 可信虚拟屏：代码内可随时 am start --display 换应用
                 vscreen = new VirtualScreen(this);
                 int id = vscreen.create(surface, w, h, dpi);
-                if (id < 0) throw new Exception("无法创建后台独立屏");
+                if (id < 0) {
+                    String diag = Privilege.exec("__lancast_diag__");
+                    throw new Exception("可信后台屏建不起来（" + shortDiag(diag)
+                            + "）。可改用默认的【单应用共享投屏】，免 Shizuku");
+                }
+                if (!vscreen.isShellMode())
+                    throw new Exception("只拿到不可信公开屏，无法在其上启动应用；请用【单应用共享投屏】");
                 if (component == null || component.isEmpty()) component = resolveComponent(pkg);
                 if (component == null) throw new Exception("找不到该应用的启动入口");
                 if (!launchOnDisplay(id, pkg, component))
-                    throw new Exception("需要 Shizuku 授权，才能在后台屏启动应用");
-            }
-
-            if (audio) {
-                MediaProjection mp = projection;
-                if (mp == null && projectionData != null)
-                    mp = mpm.getMediaProjection(Activity.RESULT_OK, projectionData);
-                if (mp != null) encoder.startAudio(mp, sink);
+                    throw new Exception("应用未能落到后台屏（am start --display 失败，Android 15 QPR2 可能已收回 shell 权限）");
+                report("可信后台屏 + 落点校验通过");
             }
 
             casting = true;
@@ -354,6 +377,11 @@ public class CastService extends Service {
                     broadcast("正在投屏", l + " → " + tvName);
                 });
             }, "lancast-switch").start();
+        } else if ("share".equals(mode)) {
+            // Android 14 应用屏幕共享：被捕获的应用只能由用户在系统对话框里选定，
+            // 代码不能指定（AOSP isCallerAllowedToLaunchOnDisplay / T7 实测）。
+            // 所以「换台」= 重新走一次开始投屏，在系统框里选另一个应用。
+            broadcast("换台提示", "系统限制：请重新点【开始投屏】，在共享框里选「共享某个应用」→ " + l);
         } else {
             try {
                 Intent it = getPackageManager().getLaunchIntentForPackage(p);
@@ -399,7 +427,10 @@ public class CastService extends Service {
         if (encoder != null) encoder.stop();
         try { if (mirror != null) mirror.release(); } catch (Exception ignored) {}
         if (vscreen != null) vscreen.release();
+        try { if (projection != null && projectionCb != null) projection.unregisterCallback(projectionCb); }
+        catch (Exception ignored) {}
         try { if (projection != null) projection.stop(); } catch (Exception ignored) {}
+        projectionCb = null;
         if (control != null && tellTv) {
             try { control.send(new JSONObject().put("cmd", "stop")); } catch (Exception ignored) {}
         }
@@ -412,11 +443,25 @@ public class CastService extends Service {
         if (starter != null) starter.interrupt();
     }
 
+    /** 每一步都落盘：Activity 切走后 statusReceiver 已注销，回来仍能读到卡在哪一步。 */
+    private void report(String step) {
+        Config.setStep(this, step);
+        main.post(() -> broadcast("正在连接", step));
+    }
+
+    private static String shortDiag(String d) {
+        if (d == null) return "Shizuku 通道未就绪";
+        String s = d.replace("__EXIT__", "").replace('
+', ' ').trim();
+        return s.length() > 160 ? s.substring(0, 160) : s;
+    }
+
     private void broadcast(String state, String detail) {
         if (casting && vscreen != null && "app".equals(mode)) {
             detail = (detail == null ? "" : detail)
                     + (vscreen.isShellMode() ? " · 可信后台屏" : " · 公开屏");
         }
+        Config.setStatus(this, state, detail, casting);
         sendBroadcast(new Intent(ACTION_STATUS).setPackage(getPackageName())
                 .putExtra("state", state).putExtra("detail", detail).putExtra("casting", casting));
     }

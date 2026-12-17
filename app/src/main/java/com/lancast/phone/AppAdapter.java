@@ -15,6 +15,9 @@ public class AppAdapter extends BaseAdapter {
     private final LayoutInflater inf;
     private List<AppEntry> all = new ArrayList<>();
     private List<AppEntry> shown = new ArrayList<>();
+    private int selected = -1;
+
+    public void setSelected(int p) { selected = p; notifyDataSetChanged(); }
 
     public AppAdapter(Context c) { inf = LayoutInflater.from(c); }
 
@@ -43,6 +46,9 @@ public class AppAdapter extends BaseAdapter {
         ((ImageView) v.findViewById(R.id.iv_icon)).setImageDrawable(e.icon);
         ((TextView) v.findViewById(R.id.tv_name)).setText(e.label);
         ((TextView) v.findViewById(R.id.tv_pkg)).setText(e.pkg);
+        v.setBackgroundColor(p == selected ? 0x1F38BDF8 : 0x00000000);
+        ((TextView) v.findViewById(R.id.tv_name)).setTextColor(
+                p == selected ? 0xFF7DD3FC : 0xFFE2E8F0);
         return v;
     }
 }

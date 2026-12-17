@@ -24,12 +24,22 @@ public final class Config {
     public static int resIndex(Context c) { return p(c).getInt("res", 0); }
     public static int fpsIndex(Context c) { return p(c).getInt("fps", 0); }
     public static int bitIndex(Context c) { return p(c).getInt("bit", 0); }
-    public static boolean audio(Context c) { return p(c).getBoolean("audio", true); }
-    public static String mode(Context c) { return p(c).getString("mode", "app"); }
+    public static boolean audio(Context c) { return p(c).getBoolean("audio", false); }
+    public static String mode(Context c) { return p(c).getString("mode", "share"); }
     public static void saveSettings(Context c, int res, int fps, int bit, boolean audio, String mode) {
         p(c).edit().putInt("res", res).putInt("fps", fps).putInt("bit", bit)
                 .putBoolean("audio", audio).putString("mode", mode).apply();
     }
+
+    /** 最后一次链路状态与步骤：Activity 切走再回来时恢复，不依赖广播接收器生命周期。 */
+    public static void setStatus(Context c, String state, String detail, boolean casting) {
+        p(c).edit().putString("last_state", state).putString("last_detail", detail)
+                .putBoolean("last_casting", casting).apply();
+    }
+    public static String lastState(Context c) { return p(c).getString("last_state", "待机"); }
+    public static String lastDetail(Context c) { return p(c).getString("last_detail", ""); }
+    public static void setStep(Context c, String step) { p(c).edit().putString("last_step", step).apply(); }
+    public static String lastStep(Context c) { return p(c).getString("last_step", ""); }
 
     public static final class Recent {
         public final String pkg, label, component;

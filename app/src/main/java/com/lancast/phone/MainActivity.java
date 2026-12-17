@@ -50,7 +50,9 @@ public class MainActivity extends Activity {
     private static final int REQ_PERM = 1002;
     private static final int REQ_SHIZUKU = 1003;
 
-    private TextView tvNet, tvShizuku, tvStatus, tvChip, tvTvName, tvAppName;
+    private TextView tvNet, tvShizuku, tvStatus, tvChip, tvTvName, tvAppName, tvChain, tvMode;
+    private Button btnMode;
+    private RadioButton rbShare;
     private EditText etIp, etCode, etSearch;
     private ListView lvTv, lvApps;
     private Spinner spRes, spFps, spBit;
@@ -76,6 +78,8 @@ public class MainActivity extends Activity {
             if (state == null) state = "待机";
             // 视觉层级：hero 只放大状态词；胶囊承载完整但省略过长的细节
             tvStatus.setText(state);
+            if (detail != null && !detail.isEmpty() && !"已停止".equals(state))
+                tvChain.setText("链路：" + detail);
             tvChip.setText("状态：" + state
                     + (detail == null || detail.isEmpty() ? "" : " · " + detail));
             if (detail != null && detail.contains(" → "))
@@ -139,6 +143,9 @@ public class MainActivity extends Activity {
         tvChip = findViewById(R.id.tv_chip);
         tvTvName = findViewById(R.id.tv_tv_name);
         tvAppName = findViewById(R.id.tv_app_name);
+        tvChain = findViewById(R.id.tv_chain);
+        tvMode = findViewById(R.id.tv_mode);
+        btnMode = findViewById(R.id.btn_mode);
         tvChip.setSingleLine(true);
         tvChip.setEllipsize(TextUtils.TruncateAt.END);
         tvChip.setMaxWidth(dp(190));
@@ -150,6 +157,7 @@ public class MainActivity extends Activity {
         spRes = findViewById(R.id.sp_res);
         spFps = findViewById(R.id.sp_fps);
         spBit = findViewById(R.id.sp_bit);
+        rbShare = findViewById(R.id.rb_share);
         rbApp = findViewById(R.id.rb_app);
         rbScreen = findViewById(R.id.rb_screen);
         cbAudio = findViewById(R.id.cb_audio);
@@ -160,6 +168,7 @@ public class MainActivity extends Activity {
         cardKeys = findViewById(R.id.card_keys);
 
         btnStart.setOnClickListener(v -> startCast());
+        btnMode.setOnClickListener(v -> cycleMode());
         btnStop.setOnClickListener(v -> startService(new Intent(this, CastService.class)
                 .setAction(CastService.ACTION_STOP)));
         btnShizuku.setOnClickListener(v -> shizukuGuide());
@@ -273,6 +282,42 @@ public class MainActivity extends Activity {
         label.setTextColor(on ? 0xFF7DD3FC : 0xFF94A3B8);
     }
 
+    private static final String[] MODES = {"share", "app", "screen"};
+    private static final String[] MODE_LABEL = {
+        "单应用共享投屏 · 免 Shizuku", "后台虚拟屏 · 需 Shizuku", "整屏投屏 · 投当前主屏"};
+    private static final String[] MODE_HINT = {
+        "共享某个应用窗口，手机前台照常用别的软件",
+        "shell 可信虚拟屏，代码内随时换应用（部分 Android 15 版本不支持）",
+        "投整个主屏，手机操作会同步到电视"};
+
+    private String currentMode() {
+        if (rbShare != null && rbShare.isChecked()) return "share";
+        if (rbScreen != null && rbScreen.isChecked()) return "screen";
+        return "app";
+    }
+
+    private int modeIdx(String m) {
+        for (int i = 0; i < MODES.length; i++) if (MODES[i].equals(m)) return i;
+        return 0;
+    }
+
+    private void applyMode(String m) {
+        int i = modeIdx(m);
+        rbShare.setChecked(i == 0);
+        rbApp.setChecked(i == 1);
+        rbScreen.setChecked(i == 2);
+        tvMode.setText(MODE_LABEL[i]);
+        tvChain.setText("链路：" + MODE_HINT[i]);
+    }
+
+    private void cycleMode() {
+        int next = (modeIdx(currentMode()) + 1) % MODES.length;
+        applyMode(MODES[next]);
+        Config.saveSettings(this, spRes.getSelectedItemPosition(), spFps.getSelectedItemPosition(),
+                spBit.getSelectedItemPosition(), cbAudio.isChecked(), MODES[next]);
+        toast("已切到：" + MODE_LABEL[next]);
+    }
+
     private void setupSpinners() {
         spRes.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
                 Starter.RES_LABEL));
@@ -300,7 +345,9 @@ public class MainActivity extends Activity {
         lvApps.setOnItemClickListener((p, v, pos, id) -> {
             AppEntry e = (AppEntry) appAdapter.getItem(pos);
             chosenApp = e;
+            appAdapter.setSelected(pos);
             tvAppName.setText("已选 " + e.label);
+            tvChain.setText("链路：已选 " + e.label + "，点【开始投屏】");
             if (CastService.isCasting()) {
                 startService(Starter.switchTo(this, e.pkg, e.label, e.component));
                 toast("电视已切换到 " + e.label);
@@ -321,9 +368,14 @@ public class MainActivity extends Activity {
         spFps.setSelection(Config.fpsIndex(this));
         spBit.setSelection(Config.bitIndex(this));
         cbAudio.setChecked(Config.audio(this));
-        if ("screen".equals(Config.mode(this))) rbScreen.setChecked(true);
-        else rbApp.setChecked(true);
+        applyMode(Config.mode(this));
         refreshHero();
+        String st = Config.lastState(this), dt = Config.lastDetail(this);
+        tvStatus.setText(st);
+        tvChip.setText("状态：" + st + (dt.isEmpty() ? "" : " · " + dt));
+        String step = Config.lastStep(this);
+        if (!step.isEmpty()) tvChain.setText("链路：" + step
+                + (dt.isEmpty() ? "" : " · 上次结果：" + dt));
     }
 
     private void loadApps() {
@@ -394,12 +446,13 @@ public class MainActivity extends Activity {
             chosenApp = (AppEntry) appAdapter.getItem(0);
         if (chosenApp == null) { toast("应用列表还在加载"); return; }
 
-        String mode = rbApp.isChecked() ? "app" : "screen";
-        boolean audio = cbAudio.isChecked();
+        String mode = currentMode();
+        boolean audio = cbAudio.isChecked() && !"app".equals(mode);
         Config.saveSettings(this, spRes.getSelectedItemPosition(), spFps.getSelectedItemPosition(),
                 spBit.getSelectedItemPosition(), audio, mode);
         Config.saveTv(this, chosenName == null ? "电视" : chosenName, host, code);
 
+        Privilege.ensure();
         if ("app".equals(mode) && !Privilege.hasPermission()) {
             final String finalHost = host, finalCode = code;
             new AlertDialog.Builder(this)
@@ -416,10 +469,22 @@ public class MainActivity extends Activity {
     private void doStart(String host, String code, String mode, boolean audio) {
         pendingStart = Starter.build(this, host, code, mode,
                 chosenApp.pkg, chosenApp.label, chosenApp.component, audio, null);
-        boolean needProjection = "screen".equals(mode) || audio;
+        boolean needProjection = "share".equals(mode) || "screen".equals(mode);
         if (needProjection) {
-            try { startActivityForResult(mpm.createScreenCaptureIntent(), REQ_PROJECTION); }
-            catch (Exception e) { toast("无法申请录屏权限：" + e.getMessage()); }
+            // 系统共享框是 Android 14+ 官方「只共享单个应用、可同时运行多个应用」的正规入口，
+            // 不是走错路。把下一步说清楚，用户才不会以为是投屏失败。
+            String pick = "share".equals(mode)
+                    ? "接下来在系统框里选【共享某个应用】，并选中「" + chosenApp.label
+                      + "」。\n\n选好后手机前台可以照常刷别的软件，电视只播这个应用的画面。"
+                    : "接下来在系统框里选【共享整个屏幕】。\n\n注意：整屏模式会把手机上的操作同步到电视。";
+            new AlertDialog.Builder(this)
+                    .setTitle("系统共享授权（下一步）")
+                    .setMessage(pick)
+                    .setPositiveButton("知道了，去选择", (d, w) -> {
+                        try { startActivityForResult(mpm.createScreenCaptureIntent(), REQ_PROJECTION); }
+                        catch (Exception e) { toast("无法申请共享权限：" + e.getMessage()); }
+                    })
+                    .setNegativeButton("取消", null).show();
         } else {
             launch();
         }
@@ -462,6 +527,11 @@ public class MainActivity extends Activity {
             registerReceiver(statusReceiver, new IntentFilter(CastService.ACTION_STATUS),
                     Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(statusReceiver, new IntentFilter(CastService.ACTION_STATUS));
+        String st = Config.lastState(this), dt = Config.lastDetail(this);
+        if (!CastService.isCasting()) {
+            tvStatus.setText(st);
+            tvChip.setText("状态：" + st + (dt.isEmpty() ? "" : " · " + dt));
+        }
         boolean casting = CastService.isCasting();
         btnStart.setEnabled(!casting);
         btnStop.setEnabled(casting);

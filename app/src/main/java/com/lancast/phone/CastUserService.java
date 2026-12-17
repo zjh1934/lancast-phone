@@ -32,6 +32,14 @@ public class CastUserService extends IUserService.Stub {
     @Override public void releaseVirtualDisplay() { ShellDisplay.release(); }
 
     @Override public String exec(String command) {
+        // 不新增 AIDL 方法：用一条保留命令把 shell 侧建屏诊断回传给主进程
+        if ("__lancast_diag__".equals(command)) {
+            return ShellDisplay.lastError()
+                    + "\ntrusted=" + ShellDisplay.trusted()
+                    + "\nid=" + ShellDisplay.id()
+                    + "\nuid=" + android.os.Process.myUid()
+                    + "\n__EXIT__0\n";
+        }
         StringBuilder sb = new StringBuilder();
         try {
             Process p = Runtime.getRuntime().exec(new String[]{"sh", "-c", command});

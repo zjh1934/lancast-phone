@@ -128,6 +128,42 @@
                         android:text="手机照常用 · 电视由这块屏决定"
                         android:textColor="@color/on_surface_variant"
                         android:textSize="12sp" />
+
+                    <!-- 链路自检：每一步都看得见，失败后回到 App 也能读到卡在哪 -->
+                    <TextView
+                        android:id="@+id/tv_chain"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="链路：待机"
+                        android:textColor="@color/warning"
+                        android:textSize="12sp" />
+
+                    <!-- 投屏方式是核心决策，必须在首页可见可切，不能只藏在设置页 -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+                        <TextView
+                            android:id="@+id/tv_mode"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="单应用共享投屏 · 免 Shizuku"
+                            android:textColor="@color/primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                        <Button
+                            android:id="@+id/btn_mode"
+                            android:layout_width="wrap_content"
+                            android:layout_height="36dp"
+                            android:background="#1B2A40"
+                            android:text="切换方式"
+                            android:textColor="#CBD5E1"
+                            android:textSize="12sp" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <!-- 主操作：只在首页出现，位于导航条上方的内容区 -->
@@ -388,10 +424,18 @@
                         android:layout_marginTop="6dp"
                         android:orientation="vertical">
                         <RadioButton
-                            android:id="@+id/rb_app"
+                            android:id="@+id/rb_share"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:checked="true"
+                            android:paddingStart="4dp"
+                            android:text="单应用共享投屏 · 手机照常用（推荐，免 Shizuku）"
+                            android:textColor="#E2E8F0"
+                            android:textSize="13sp" />
+                        <RadioButton
+                            android:id="@+id/rb_app"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
                             android:paddingStart="4dp"
                             android:text="指定应用后台投屏 · 手机照常用（推荐）"
                             android:textColor="#E2E8F0"
@@ -454,8 +498,8 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
-                        android:checked="true"
-                        android:text="同时把应用声音投到电视（需一次录屏授权）"
+                        android:checked="false"
+                        android:text="同时把应用声音投到电视（需共享授权）"
                         android:textColor="#CBD5E1"
                         android:textSize="13sp" />
                     <TextView

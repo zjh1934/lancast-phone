@@ -26,6 +26,10 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: 投屏链路模仿测试（无设备也能跑）
+        run: |
+          python3 tests/chain_sim.py
+
       - name: 编译 Release
         run: |
           chmod +x gradlew

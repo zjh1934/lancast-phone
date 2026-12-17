@@ -24,6 +24,20 @@
 9. **定向按键注入**：照 Mika / 虚拟副屏实践的 `input -d <displayId> keyevent <key>`，遥控只作用于后台屏；**禁发 HOME**（后台屏无桌面，HOME 会落到主屏），注入失败也不退回无 `-d` 的 `input`。
 10. **落点回读按 RootTask 分块**：`am stack list` 按 `RootTask`/`Stack id` 分块、`dumpsys activity activities` 按 `displayId=N` 分段，段首数字精确匹配，避免 `displayId=2` 误命中 `20`。
 
+## 1.4 链路修正新增的对齐点
+
+| 来源 | 借鉴位置 | 用于本项目 |
+|---|---|---|
+| scrcpy `FakeContext.java` / `wrappers/DisplayManager.java` | `PACKAGE_NAME = "com.android.shell"` 的 ContextWrapper | 重写 `ShellDisplay.displayManager()`：不再用 `ActivityThread.getSystemContext()`（包名 android），避免 `SecurityException: packageName must match the calling uid` |
+| GitHub「Displays」「Agent screen 建不出来」实现笔记 | `DisplayManagerGlobal.requestDisplayPower(id, STATE_ON)` | shell 建屏后点亮第二块屏，否则 state=OFF、编码器 Surface 全黑 |
+| Android Developers「媒体投影」「分享应用界面」 | Android 14 应用屏幕共享：只共享单个应用窗口、可同时运行多个应用、`onCapturedContentVisibilityChanged`/`onCapturedContentResize` 回调 | 把「共享某个应用」做成默认主链路 `share`，免 Shizuku 且手机前台不受影响 |
+| Android Developers「擷取影片和音訊播放」 | `MediaProjection` 令牌可被系统撤销、`registerCallback` 的 `onStop` | 给 projection 注册回调，令牌撤销时明确失败而不是继续发黑屏 |
+| AOSP `ActivityTaskSupervisor.isCallerAllowedToLaunchOnDisplay` 与社区虚拟屏探针（T5/T7 实测） | 普通 App 建的屏幕一律 untrusted；即使 MediaProjection 公开屏，往上启动别的 Activity 也是 `Permission Denial` | 不假装能"代码内指定共享哪个应用"，改在系统框选定；换台明确提示重新授权 |
+| Google Issue Tracker「Virtual display from shell broken in Android 15 QPR2 Beta 1」 | shell 的 `ADD_TRUSTED_DISPLAY` 等被移除（Won't Fix，Android 16 加回） | `app` 方式失败时回读诊断并提示改用 `share`，不静默失败 |
+| Android 14 `FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION` 规则 | `getMediaProjection()` 必须在对应类型 FGS 运行期间调用 | `startFg()` 在 `runStart` 之前，且只有 share/screen 才用该类型 |
+
+链路模仿测试 `tests/chain_sim.py` 复刻两端 `ControlServer`/`VideoServer`、`Protocol` 分帧与 `runStart` 分支，作为无真机环境下的回归验证。
+
 ## 许可证说明
 
 scrcpy 与 Mika 为 Apache-2.0，Shizuku-API 与 AndroidScreenCaster 为 MIT。本项目借鉴的是设计方案、常量取值与接口范式，实现代码为本项目重新编写；若后续直接引入其源码文件，将按 Apache-2.0 要求保留版权头与 NOTICE。

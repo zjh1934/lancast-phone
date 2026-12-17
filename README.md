@@ -1,8 +1,8 @@
 # 幻屏 · 控制端（LanCast Phone）
 
 电视装[幻屏 · 电视端](https://github.com/zjh1934/lancast-tv)，手机装这个。
-**在手机上点一下某个 App，电视就开始播它；手机随后切到任何别的应用、锁屏、刷短视频都不影响电视画面。**
-投屏过程中回到控制端，再点列表里另一个应用，电视立刻换台。
+**同一 WiFi 下，手机决定电视播哪个应用；手机随后切到任何别的应用、锁屏、刷短视频都不影响电视画面。**
+1.4 起默认走 Android 14+ 官方「共享某个应用」，免 Shizuku；想代码内随时换台可切到「后台虚拟屏」方式（需 Shizuku）。
 
 ## 直接下载（直链永久不变）
 
@@ -19,31 +19,46 @@
 
 包名和签名写死在 `app/build.gradle`，CI 不会生成随机 debug keystore，以后更新直接覆盖安装即可。
 
-## 三种用法，按省心程度排
+## 1.4 把链路改对了：你看到的「共享某个应用」界面，其实是正路
 
-1. **整屏投屏**（最省事，不需要任何额外 App）：授权一次系统录屏，电视同步手机当前屏幕。缺点是手机前台切应用时电视也跟着切。
-2. **指定应用后台投屏 + 只投画面**（推荐）：需要 Shizuku。手机里开一块「看不见的独立屏」，把目标 App 放上去，编码后推给电视；主屏完全自由。不需要录屏授权。
-3. **指定应用后台投屏 + 连声音一起投**：在 2 的基础上再授权一次录屏，用 `AudioPlaybackCapture` 抓该应用声音，AAC 推给电视。
+之前的版本把核心链路做反了，导致"点开始投屏 → 弹出系统『共享整个屏幕 / 共享某一个应用』→ 什么都不投"：
 
-### Shizuku 一次性准备（只针对后台模式）
+- `Config.audio()` 默认 `true`，于是**即使选了「指定应用后台投屏」也去申请 MediaProjection**，弹出那个系统框；
+- 授权拿回来后却没用它创建捕获虚拟屏，反而去建 Shizuku 后台屏；
+- 而 Shizuku 建屏用的是 `ActivityThread.getSystemContext()`（包名 `android`，属 uid 1000），在 shell(uid 2000) 进程里必被 DisplayManagerService 拒绝：`packageName must match the calling uid`。scrcpy 用 `FakeContext` 报 `com.android.shell` 才绕开，参见 [THIRD_PARTY.md](THIRD_PARTY.md)；
+- 电视端 `start` 命令又因为 Surface 尚未就绪直接回 `error`，把整条链路掐断；
+- 失败广播只发给 Activity 的动态接收器，用户一切走前台就收不到，界面永远停在"正在连接"。
+
+**Android 14(API 34) 官方的「应用屏幕共享」就是为这个需求设计的**：用户可以只共享一个应用窗口，排除状态栏/导航栏/通知，并且"运行多个应用、仅共享单个应用的内容"。也就是说——**手机前台刷别的软件，电视只播某一个应用**，系统原生支持，不需要 Shizuku。1.4 把它做成默认主链路。
+
+### 三种投屏方式（首页【切换方式】按钮循环切换）
+
+| 方式 | 需要什么 | 手机前台 | 换应用 |
+|---|---|---|---|
+| **单应用共享投屏**（默认，推荐） | 一次系统共享授权，免 Shizuku | 完全自由，电视只播选中应用窗口 | 重新点【开始投屏】，在共享框里选另一个应用 |
+| 后台虚拟屏 | Shizuku 授权 | 完全自由 | 代码内随时换，点列表即换台 |
+| 整屏投屏 | 一次系统共享授权 | 电视跟着主屏走 | 手机上切应用即可 |
+
+点【开始投屏】后会有一步明确指引："接下来在系统框里选【共享某个应用】，并选中 X"。这是系统给的唯一选定入口：普通 App 不能指定被共享的应用（AOSP `isCallerAllowedToLaunchOnDisplay` 限制，社区实测把 Activity 启动到 MediaProjection 公开屏会 `Permission Denial`）。这不是缺陷，是隐私设计。
+
+### 后台虚拟屏方式（可选增强）
 
 1. 装 [Shizuku](https://shizuku.rikka.app/download/)（免费开源）
 2. 手机开启「开发者选项 → 无线调试」，按 Shizuku 里「通过无线调试启动」的指引配对启动
 3. 打开 Shizuku → 授权给「幻屏 · 控制端」，选「始终允许」
-4. 控制端首页会显示「Shizuku 已就绪 · 后台独立屏可用」
+4. 首页切到「后台虚拟屏 · 需 Shizuku」，再选应用 → 【开始投屏】
 
-之后每次开机需要重新启动一次 Shizuku（无线调试方式启动的固有限制），控制端本身无需重配。
+1.4 按 scrcpy 的 `FakeContext` + `DisplayManagerGlobal.requestDisplayPower` 重写了 shell 建屏，失败时会把具体诊断（含 `packageName must match the calling uid` 之类）显示在首页链路条上，不再静默失败。**注意**：Android 15 QPR2 曾把 shell 的 `ADD_TRUSTED_DISPLAY` 等权限移除（Google 标记 Won't Fix，Android 16 才加回），若你的 ROM 命中该回归，可信屏建不起来——直接用默认的单应用共享投屏即可，功能不受影响。
 
-## 为什么能「后台投某个 App」
+### 链路自检（1.4 新增）
 
-普通 `MediaProjection` 只能镜像主屏，手机一边用一边投指定应用是做不到的。这里的做法是：
+首页 hero 卡里有「链路：」一行，逐步显示：控制通道已连接 → 电视已就绪 → H.264 编码器已启动 → 共享屏已建立 / 可信后台屏落点校验通过；失败时显示确切原因。状态落盘保存，**切到别的 App 再回来也能看到卡在哪一步**。应用列表点选后有高亮选中态，不再"点了没反应"。
 
-- 用 `DisplayManager.createVirtualDisplay` 建一块 `OWN_CONTENT_ONLY` 的虚拟屏，**它的输出 Surface 直接就是 H.264 编码器的输入 Surface**
-- 通过 Shizuku 的 `UserService` 以 shell(UID 2000) 身份执行 `am start --display <id> --windowingMode 1 -n <包名/Activity>`，把目标应用放到这块屏上
-- 隐藏 flag（`OWN_FOCUS` / `STEAL_TOP_FOCUS_DISABLED` / `TRUSTED` 等）照 scrcpy 硬编码位值、按 SDK 分级组合，仅 `SecurityException` 时去掉可信标志降级
-- 切换应用就是再往同一块屏 `am start` 一次，主屏焦点不变、不被抢
+## 链路模仿测试
 
-这条路线在小米 HyperOS 上已有多方实践验证。若没有 Shizuku，会自动退回「整屏投屏」提示，不会静默失败。
+`tests/chain_sim.py` 用纯标准库复刻两端的 `ControlServer`/`VideoServer`、`Protocol` 分帧与 `CastService.runStart()` 分支，实际起本地 TCP 收发 JSON 与视频帧，覆盖：旧默认路径的断点复现、Shizuku FakeContext 缺失、电视 Surface 未就绪、以及 1.4 三条链路的端到端帧到达。**CI 编译前必跑，不通过不发版**。
+
+## 界面怎么组织的
 
 ## 界面怎么组织的
 
@@ -58,7 +73,7 @@
 ## 功能清单
 
 - 自动发现局域网电视（UDP 广播 + NSD），也可手动填 IP / 配对码
-- 已安装应用列表，支持中文名 / 包名搜索；投屏中点列表即可随时换台
+- 已安装应用列表，支持中文名 / 包名搜索、选中高亮；共享方式按系统框选定目标，后台虚拟屏方式点列表即可换台
 - 分辨率 / 帧率 / 码率可调（720p 30fps 4Mbps 默认，老电视可降到 480p）
 - 可选同步投声音；关键帧定期 + 切换时强制请求，换台秒级恢复
 - **后台屏遥控**：返回 / 方向键 / 确认 / 播放暂停 / 上下一个 / 菜单 / 音量，按 `input -d <displayId>` 定向注入后台虚拟屏，碰不到手机前台；电视遥控器的方向键与媒体键也能反向操作
@@ -76,10 +91,10 @@
 
 ## 已知边界（说清楚，免得踩坑）
 
-- 后台独立屏需要 shell 身份，绕不开 Shizuku / root；这是 Android 的权限设计，不是本项目的缺陷
+- 「后台虚拟屏」方式需要 shell 身份（Shizuku / root）；默认的「单应用共享投屏」不需要。前者在 Android 15 QPR2 上可能受 shell 权限回归影响，失败会给出诊断
 - 遥控依赖系统 `input` 支持 `-d <displayId>` 定向注入（HyperOS / 较新 Android 已验证）；不支持时只会提示「遥控失败」，不会把按键误发到主屏。HOME 键一律禁用，因为后台屏没有桌面
 - 少数 App 用 `allowAudioPlaybackCapture=false` 禁止抓声音，此时画面正常、无声
-- 整屏模式下「切换应用」只能把应用切到手机前台，无法做到后台指定应用
+- 单应用共享方式受系统限制：被共享的应用只能由用户在系统框里选，换台需重新点【开始投屏】；整屏模式下「切换应用」只能把应用切到手机前台
 - 路由器开了 AP 隔离 / 关了 UDP 广播时，用手动填 IP；NSD 通常仍可用
 - 局域网内无加密，只建议在自己家里可信网络用
 
