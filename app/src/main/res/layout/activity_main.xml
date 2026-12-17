@@ -292,6 +292,35 @@
                         <Button android:tag="24" android:layout_width="0dp" android:layout_height="46dp" android:layout_columnWeight="1" android:background="@drawable/bg_key" android:text="音量 +"    android:textColor="#E2E8F0" android:textSize="13sp" />
                     </GridLayout>
                 </LinearLayout>
+                <!-- 触摸板：0~1 相对坐标 → 视频尺寸映射 → shell 常驻 Binder 注入（scrcpy PositionMapper / Device.injectTouch） -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_card"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="触摸板 · 直接点/滑电视画面"
+                        android:textColor="@color/primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="仅后台虚拟屏方式可用；坐标按视频尺寸换算后定向注入，不影响手机前台"
+                        android:textColor="@color/on_surface_variant"
+                        android:textSize="12sp" />
+                    <View
+                        android:id="@+id/touch_pad"
+                        android:layout_width="match_parent"
+                        android:layout_height="200dp"
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/bg_touchpad" />
+                </LinearLayout>
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

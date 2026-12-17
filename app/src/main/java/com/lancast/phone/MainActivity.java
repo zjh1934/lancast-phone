@@ -21,6 +21,7 @@ import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.graphics.PorterDuff;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
@@ -68,6 +69,7 @@ public class MainActivity extends Activity {
     private String chosenIp, chosenCode, chosenName;
     private AppEntry chosenApp;
     private Intent pendingStart;
+    private long lastTouchAt;
     private Discovery discovery;
     private MediaProjectionManager mpm;
 
@@ -180,6 +182,23 @@ public class MainActivity extends Activity {
             Config.saveTv(this, chosenName, chosenIp, chosenCode);
             refreshHero();
             toast("已设定：" + chosenIp);
+        });
+        View touchPad = findViewById(R.id.touch_pad);
+        touchPad.setOnTouchListener((v, ev) -> {
+            int a = ev.getActionMasked();
+            int act = a == MotionEvent.ACTION_DOWN ? 0
+                    : a == MotionEvent.ACTION_MOVE ? 2
+                    : (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) ? 1 : -1;
+            if (act < 0 || v.getWidth() <= 0 || v.getHeight() <= 0) return true;
+            // MOVE 限流：避免一个手势灌出上百条 Binder 调用
+            if (act == 2 && System.currentTimeMillis() - lastTouchAt < 30) return true;
+            lastTouchAt = System.currentTimeMillis();
+            float fx = Math.max(0f, Math.min(1f, ev.getX() / v.getWidth()));
+            float fy = Math.max(0f, Math.min(1f, ev.getY() / v.getHeight()));
+            startService(new Intent(this, CastService.class)
+                    .setAction(CastService.ACTION_TOUCH)
+                    .putExtra("action", act).putExtra("fx", fx).putExtra("fy", fy));
+            return true;
         });
         ViewGroup keyGrid = findViewById(R.id.grid_keys);
         for (int i = 0; i < keyGrid.getChildCount(); i++) {

@@ -54,6 +54,15 @@
 
 `tests/gate.py` / `tests/chain_sim.py` 复刻两端连接层、消息编解码层与派发层，作为无真机环境下的回归门槛（对应「先建可编译替身、再写实现」「假服务端端到端 harness」的工作方式）。
 
+## 1.6 触摸控制对齐点
+
+| 来源 | 借鉴点 | 本项目 |
+|---|---|---|
+| scrcpy「工作原理」（改协议层前必读对应文件） | 控制消息 `INJECT_TOUCH_EVENT` 32 字节定长；面板上是 0~1 相对位置，控制通道换算成**视频尺寸**、adb 兜底换算成设备像素；`adb shell input tap` 约 91ms，控制注入约 115µs~1ms | `ControlMessage.injectTouch` 31 字节定长 + `toJson` 解码；`CastService.injectTouch` 按 `w/h` 映射；Binder 优先、`input -d N tap` 仅 DOWN 兜底 |
+| scrcpy `Device.java` / `InputManager` wrapper | `injectInputEvent(InputEvent, INJECT_MODE_ASYNC)`，注入前给事件设 displayId | `ShellController.injectTouch()` 反射 `MotionEvent.setDisplayId` + `InputManager.injectInputEvent` |
+| scrcpy `PositionMapper` / `PointersState` | 拒绝尺寸不匹配的过期位置事件、多点状态 | 坐标先 clamp 到 0~1 再乘当前 `w/h`，`onCapturedContentResize` 更新尺寸；MOVE 限流 30ms |
+| scrcpy `ControlMessageReader` / `app/src/control_msg.c` | 一字节 type + 大端定长字段、未知类型抛协议错 | 两端 `toJson` 补齐 `TYPE_INJECT_TOUCH` / `TYPE_INJECT_KEYCODE`；`chain_sim.control_message_gate()` 做字段往返与未知 type 拒绝校验 |
+
 ## 许可证说明
 
 scrcpy 与 Mika 为 Apache-2.0，Shizuku-API 与 AndroidScreenCaster 为 MIT。本项目借鉴的是设计方案、常量取值与接口范式，实现代码为本项目重新编写；若后续直接引入其源码文件，将按 Apache-2.0 要求保留版权头与 NOTICE。

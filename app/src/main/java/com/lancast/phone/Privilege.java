@@ -123,6 +123,13 @@ public final class Privilege {
         catch (Throwable t) { return -1; }
     }
 
+    public static int injectTouch(int displayId, int action, int x, int y) {
+        IUserService r = get(3000);
+        if (r == null) return -1;
+        try { return r.injectTouch(displayId, action, x, y); }
+        catch (Throwable t) { return -1; }
+    }
+
     public static void releaseVirtualDisplay() {
         IUserService r = remote;
         if (r != null) try { r.releaseVirtualDisplay(); } catch (Throwable ignored) {}

@@ -42,6 +42,7 @@ public class CastService extends Service {
     public static final String ACTION_NEXT   = "com.lancast.phone.NEXT";
     public static final String ACTION_STATUS = "com.lancast.phone.STATUS";
     public static final String ACTION_KEY   = "com.lancast.phone.KEY";
+    public static final String ACTION_TOUCH = "com.lancast.phone.TOUCH";
 
     private static volatile CastService sInstance;
     public static boolean isCasting() { CastService s = sInstance; return s != null && s.casting; }
@@ -120,6 +121,11 @@ public class CastService extends Service {
         if (ACTION_STOP.equals(a)) { stopCast(true); stopSelf(); return START_NOT_STICKY; }
         if (ACTION_NEXT.equals(a)) { nextApp(); return START_STICKY; }
         if (ACTION_KEY.equals(a)) { injectKey(i.getIntExtra("key", 0)); return START_STICKY; }
+        if (ACTION_TOUCH.equals(a)) {
+            injectTouch(i.getIntExtra("action", 0),
+                    i.getFloatExtra("fx", 0f), i.getFloatExtra("fy", 0f));
+            return START_STICKY;
+        }
         if (ACTION_SWITCH.equals(a)) {
             doSwitch(i.getStringExtra("pkg"), i.getStringExtra("label"), i.getStringExtra("component"));
             return START_STICKY;
@@ -325,6 +331,32 @@ public class CastService extends Service {
                 main.post(() -> broadcast("遥控失败", "此系统不支持 input -d 定向注入"));
             }
         }, "lancast-key").start();
+    }
+
+    /**
+     * 触摸遥控（T13）：把手机遥控页上的 0~1 相对坐标按视频尺寸映射成设备像素，
+     * 对齐 scrcpy `PositionMapper.map()` 的"坐标用视频尺寸"原则；
+     * 注入走 ShellController 的常驻 Binder（scrcpy Device.injectTouch），失败才回退
+     * `input -d N tap`（慢约两个数量级，只兜底点击）。
+     */
+    private void injectTouch(int action, float fx, float fy) {
+        if (!casting) { broadcast("提示", "请先开始投屏"); return; }
+        if (!"app".equals(mode) || vscreen == null) {
+            broadcast("提示", "触摸遥控仅用于后台虚拟屏方式；单应用共享请直接在手机上操作该应用");
+            return;
+        }
+        final int displayId = vscreen.id();
+        if (displayId < 0) return;
+        final int x = (int) (Math.max(0f, Math.min(1f, fx)) * w);
+        final int y = (int) (Math.max(0f, Math.min(1f, fy)) * h);
+        new Thread(() -> {
+            int r = Privilege.injectTouch(displayId, action, x, y);
+            if (r == 0) return;
+            if (action != 0) return; // tap 自带 down+up，只在 DOWN 兜底一次
+            String out = Privilege.exec("input -d " + displayId + " tap " + x + " " + y);
+            if (out == null || exitCode(out) != 0)
+                main.post(() -> broadcast("遥控失败", "此系统不支持定向触摸注入"));
+        }, "lancast-touch").start();
     }
 
     /** 借鉴虚拟副屏实践：先解析 Activity，再看退出码，最后回读任务栈确认真的落在目标屏 */

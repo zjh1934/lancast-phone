@@ -74,6 +74,11 @@ public final class ControlMessage {
                 case TYPE_INJECT_KEYCODE:
                     return "{\"cmd\":\"key\",\"action\":" + m.u8(0)
                             + ",\"key\":" + m.i32(1) + "}";
+                case TYPE_INJECT_TOUCH:
+                    // action(u8) pointerId(i64) x(i32) y(i32) w(u16) h(u16) pressure(u16) buttons(i32)
+                    return "{\"cmd\":\"touch\",\"action\":" + m.u8(0)
+                            + ",\"x\":" + m.i32(9) + ",\"y\":" + m.i32(13)
+                            + ",\"w\":" + m.u16(17) + ",\"h\":" + m.u16(19) + "}";
                 default: return "{\"cmd\":\"error\",\"msg\":\"未知二进制控制消息 " + (type & 0xff) + "\"}";
             }
         } catch (Exception e) {

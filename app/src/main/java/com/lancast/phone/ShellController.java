@@ -1,7 +1,9 @@
 package com.lancast.phone;
 
+import android.os.SystemClock;
 import android.view.Display;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 
 import java.lang.reflect.Method;
 
@@ -35,6 +37,40 @@ public final class ShellController {
             Method inject = imc.getMethod("injectInputEvent", KeyEvent.class, int.class);
             // INJECT_INPUT_EVENT_MODE_ASYNC = 0
             inject.invoke(im, ev, 0);
+            return 0;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /**
+     * scrcpy Device.injectTouch 的骨架：构造 MotionEvent，给事件设 displayId，
+     * 再交给 InputManager.injectInputEvent(INJECT_MODE_ASYNC)。
+     * 坐标是「视频像素」——由调用方按 PositionMapper 思路把 0~1 相对位置乘以 w/h。
+     * 老 ROM 没有 MotionEvent.setDisplayId 时返回 -2，让上层退回 `input -d N tap`（约 91ms，
+     * 比 Binder 注入慢两个数量级，仅作兜底；scrcpy 工作原理里实测过这个差值）。
+     */
+    public static int injectTouch(int displayId, int action, int x, int y) {
+        try {
+            long now = SystemClock.uptimeMillis();
+            MotionEvent ev = MotionEvent.obtain(now, now, action, x, y,
+                    1.0f, 1.0f, 0, 1.0f, 1.0f, 0, 0);
+            if (displayId != Display.DEFAULT_DISPLAY) {
+                try {
+                    Method set = MotionEvent.class.getDeclaredMethod("setDisplayId", int.class);
+                    set.setAccessible(true);
+                    set.invoke(ev, displayId);
+                } catch (Throwable t) {
+                    ev.recycle();
+                    return -2;
+                }
+            }
+            Class<?> imc = Class.forName("android.hardware.input.InputManager");
+            Object im = imc.getMethod("getInstance").invoke(null);
+            Method inject = imc.getMethod("injectInputEvent",
+                    android.view.InputEvent.class, int.class);
+            inject.invoke(im, ev, 0);
+            ev.recycle();
             return 0;
         } catch (Throwable t) {
             return -1;

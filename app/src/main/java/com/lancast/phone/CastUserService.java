@@ -35,6 +35,10 @@ public class CastUserService extends IUserService.Stub {
         return ShellController.injectKey(displayId, action, keycode);
     }
 
+    @Override public int injectTouch(int displayId, int action, int x, int y) {
+        return ShellController.injectTouch(displayId, action, x, y);
+    }
+
     @Override public int startApp(int displayId, String component) {
         String out = exec(ShellController.startAppCommand(displayId, component));
         if (out == null) return -1;

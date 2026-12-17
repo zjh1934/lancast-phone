@@ -88,6 +88,11 @@ def ctrl_to_json(t, d):
         return {"cmd": "ping"}
     if t == T_RESET:
         return {"cmd": "reset_video"}
+    if t == 0:  # TYPE_INJECT_KEYCODE：action(u8) keycode(i32) repeat(i32) metaState(i32)
+        return {"cmd": "key", "action": u8(0), "key": i32(1)}
+    if t == 1:  # TYPE_INJECT_TOUCH：31 字节定长，字段偏移对齐 control_msg.c
+        return {"cmd": "touch", "action": u8(0), "x": i32(9), "y": i32(13),
+                "w": u16(17), "h": u16(19)}
     return {"cmd": "error", "msg": "未知二进制控制消息"}
 
 
@@ -337,6 +342,31 @@ class Phone:
             return "BLOCKED", "异常：" + str(e)
 
 
+def control_message_gate():
+    """W10：控制消息编解码自身也要被验，先确认骨架再谈链路。"""
+    print("\n[检查] 控制消息编解码往返（scrcpy ControlMessageReader / control_msg.c 骨架）")
+    def decode(frame):
+        return ctrl_to_json(frame[0], frame[3:3 + struct.unpack(">H", frame[1:3])[0]])
+
+    # INJECT_TOUCH 定长 31 字节：action(u8) pid(i64) x(i32) y(i32) w(u16) h(u16) pressure(u16) buttons(i32) reserved(i32)
+    p = (bytes([0]) + struct.pack(">q", -2) + be32(600) + be32(300)
+         + be16(1280) + be16(720) + be16(65535) + be32(0) + be32(0))
+    j = decode(ctrl_frame(1, p))
+    ok = log("INJECT_TOUCH 字段往返", j.get("cmd") == "touch" and j.get("x") == 600
+             and j.get("y") == 300 and j.get("w") == 1280 and j.get("h") == 720, str(j))
+
+    k = bytes([0]) + be32(19) + be32(0) + be32(0)
+    jk = decode(ctrl_frame(0, k))
+    ok &= log("INJECT_KEYCODE 字段往返", jk.get("cmd") == "key" and jk.get("key") == 19, str(jk))
+
+    ju = decode(ctrl_frame(99, b""))
+    ok &= log("未知 type 被判协议错（不静默放行）", ju.get("cmd") == "error", str(ju))
+
+    jh = decode(ctrl_hello(2, "547225"))
+    ok &= log("HELLO 版本协商字段", jh.get("v") == 2 and jh.get("code") == "547225", str(jh))
+    return ok
+
+
 def scenario(name, expect, expect_frames=3, expect_drop=False, **kw):
     print("\n[场景] " + name)
     fs = FrameServer(drop_after=kw.pop("drop_after", None))
@@ -369,6 +399,7 @@ def main():
     print("幻屏投屏链路模仿测试 · 混合控制帧 / 版本协商 / 心跳 / 边界用例")
     print("=" * 72)
     all_ok = True
+    all_ok &= control_message_gate()
     all_ok &= scenario("1.x 默认（app + audio=true + 无 Shizuku）复现断点", "BLOCKED",
                        mode="app", audio=True, legacy=True)
     all_ok &= scenario("1.x Shizuku 已授权但 FakeContext 缺失", "BLOCKED",

@@ -71,6 +71,18 @@
 
 Shizuku 官方介绍里明确写过传统做法的缺点："其中每个『执行』都意味着新进程建立……极慢；需要处理文本来获取结果；功能受制于可用的指令"。1.4 的遥控正是那条最慢的路。scrcpy 的 `DesktopConnection` / `ControlMessageReader` / `Controller` / `Device` 则给出一套现成的分层：连接层、消息编解码层、派发层、系统 API 桥接层。1.5 照这个分层重排，没有引入 scrcpy 二进制（它的内部协议官方声明随时可变、要求版本严格匹配），只取骨架。
 
+## 1.6：触摸遥控落地（T13）
+
+之前遥控页只有按键，没有"直接点/滑电视里那个应用"。1.6 按 scrcpy `PositionMapper` + `Device.injectTouch` 的骨架补齐：
+
+- 遥控页新增**触摸板**：手势按 0~1 相对坐标上报，映射成**视频像素**（`x = fx × w`，与 scrcpy「坐标用视频尺寸」一致），`MOVE` 限流 30ms
+- 注入走 shell 侧常驻 `InputManager.injectInputEvent(MotionEvent)`，构造 `MotionEvent.obtain` 后反射 `setDisplayId`；与按键注入同一条 Binder 通道，不新建进程
+- 该 ROM 不支持 `MotionEvent.setDisplayId` 时回退 `input -d N tap`（scrcpy 工作原理里实测约 91ms，比 Binder 注入慢约两个数量级，仅兜底点击）；失败明确提示，不会打到主屏
+- 控制消息补齐 `TYPE_INJECT_TOUCH` / `TYPE_INJECT_KEYCODE` 的解码与定长字段往返校验（31 字节 / 13 字节，对齐 `control_msg.c`）
+- 只对「后台虚拟屏」方式生效；单应用共享方式被系统框锁定，明确提示"请直接在手机上操作该应用"
+
+**构建容错**：GitHub 共享 runner 常被 Maven Central `429 Too Many Requests` 限流。1.6 起 `gradle.properties` 设 Gradle 内部退避（10 次、初始 500ms），workflow 只在日志命中限流特征时条件重试并退避；真实编译错误立即失败、不重试。网络抖动不再需要重推代码。
+
 ## 链路模仿测试
 
 `tests/chain_sim.py` 用纯标准库复刻两端的 `ControlServer`/`VideoServer`、`Protocol` 分帧与 `CastService.runStart()` 分支，实际起本地 TCP 收发 JSON 与视频帧，覆盖：旧默认路径的断点复现、Shizuku FakeContext 缺失、电视 Surface 未就绪、以及 1.4 三条链路的端到端帧到达。**CI 编译前必跑，不通过不发版**。

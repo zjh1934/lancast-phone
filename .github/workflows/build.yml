@@ -35,7 +35,17 @@ jobs:
         run: |
           chmod +x gradlew
           set -o pipefail
-          ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+          ok=0
+          for try in 1 2 3; do
+            echo "== 编译尝试 $try =="
+            if ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log; then ok=1; break; fi
+            if ! grep -qE '429|Too Many Requests|Could not GET|Read timed out|Connection reset' build.log; then
+              echo "非网络限流错误，不重试"; break
+            fi
+            echo "命中仓库限流，退避后重试"
+            sleep $((try * 20))
+          done
+          [ "$ok" = "1" ] || exit 1
           cp app/build/outputs/apk/release/app-release.apk lancast-phone.apk
           ls -lh lancast-phone.apk
 
