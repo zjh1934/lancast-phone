@@ -63,6 +63,20 @@
 | scrcpy `PositionMapper` / `PointersState` | 拒绝尺寸不匹配的过期位置事件、多点状态 | 坐标先 clamp 到 0~1 再乘当前 `w/h`，`onCapturedContentResize` 更新尺寸；MOVE 限流 30ms |
 | scrcpy `ControlMessageReader` / `app/src/control_msg.c` | 一字节 type + 大端定长字段、未知类型抛协议错 | 两端 `toJson` 补齐 `TYPE_INJECT_TOUCH` / `TYPE_INJECT_KEYCODE`；`chain_sim.control_message_gate()` 做字段往返与未知 type 拒绝校验 |
 
+## 1.7 日志与导出对齐点
+
+| 来源 | 借鉴点 | 本项目 |
+|---|---|---|
+| scrcpy `server/.../Ln.java` | `Level` 分级 + threshold，同时写 `android.util.Log` 与自建输出 | 两端 `RuntimeLog.java` 的 D/I/W/E、`event()`，系统日志 + 私有文件双输出 |
+| scrcpy `ControlChannel` / `DeviceMessageWriter` | 控制 socket 是双向的，设备→客户端消息在同一连接按帧/行发出 | 电视端 `ControlServer.sendLogs()` 在控制 socket 用 JSON 行发 `log_chunk`/`log_end`，不新开端口 |
+| scrcpy GitHub #5094 | scrcpy 的 server 日志只打到 stdout/stderr、客户端不感知；本项目要排障就必须显式建一条回传通道 | 主动拉取 + 电视一键推送 + 手机被动接收会话 |
+| Android Developers「日志信息泄露」 | "不推荐直接向 logcat 写入日志…需要更详细日志，请使用内部存储并直接管理您自己的日志"；敏感数据脱敏 | 详细日志落 `<filesDir>/logs/`，配对码掩码，logcat 仅留分级摘要 |
+| Android Developers「从共享存储空间访问文档和其他文件」 | `ACTION_CREATE_DOCUMENT` 无需存储权限、用户参与选择 | 【另存为文件】 |
+| Android Developers「FileProvider」 | `content://` + `FLAG_GRANT_READ_URI_PERMISSION` 临时授权，只暴露指定目录 | `xml/file_paths.xml` 只开 `logs/`；`ACTION_SEND` 一键发送 |
+| Android Developers「Logcat 命令行工具」 | 日志系统是环形缓冲区；自建持久化要自己管轮转 | 内存 4000 行环形 + 磁盘 256 KB 轮转两份 |
+
+`tests/chain_sim.py` 新增 4 个日志场景（拉取回传、电视主动推送、v2 电视不支持、丢块检出），并断言合并导出文本同时含两端特征与脱敏；`tests/gate.py` 的 `feature_gate()` 静态确认文件、布局入口、协议版本、埋点数量，且已反向验证"删掉 `sendLogs` 签名必 FAIL"。
+
 ## 许可证说明
 
 scrcpy 与 Mika 为 Apache-2.0，Shizuku-API 与 AndroidScreenCaster 为 MIT。本项目借鉴的是设计方案、常量取值与接口范式，实现代码为本项目重新编写；若后续直接引入其源码文件，将按 Apache-2.0 要求保留版权头与 NOTICE。

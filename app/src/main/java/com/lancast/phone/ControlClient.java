@@ -52,18 +52,30 @@ public class ControlClient {
                     String line;
                     while (on && (line = br.readLine()) != null) {
                         queue.offer(line);
-                        try { cb.onMessage(new JSONObject(line)); } catch (Exception ignored) {}
+                        try {
+                            JSONObject j = new JSONObject(line);
+                            RuntimeLog.d("CTRL", "收到 " + j.optString("cmd", "?")
+                                    + " (" + line.length() + " 字节)");
+                            cb.onMessage(j);
+                        } catch (Exception e) {
+                            RuntimeLog.w("CTRL", "回复不是合法 JSON: " + line.substring(0, Math.min(80, line.length())));
+                        }
                     }
                 } catch (Exception ignored) {
                 } finally {
+                    RuntimeLog.i("CTRL", "控制读循环结束");
                     on = false;
                     cb.onGone();
                 }
             }, "lancast-control-client");
             reader.setDaemon(true);
             reader.start();
+            RuntimeLog.i("CTRL", "控制客户端已连接 " + host + ":" + Protocol.CONTROL_PORT);
             return true;
-        } catch (Exception e) { return false; }
+        } catch (Exception e) {
+            RuntimeLog.e("CTRL", "控制连接失败 " + host + ": " + e);
+            return false;
+        }
     }
 
     public void setBinary(boolean b) { binary = b; }
@@ -86,7 +98,10 @@ public class ControlClient {
             out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
             out.flush();
             return true;
-        } catch (Exception e) { return false; }
+        } catch (Exception e) {
+            RuntimeLog.e("CTRL", "发送失败 cmd=" + j.optString("cmd", "?") + ": " + e);
+            return false;
+        }
     }
 
     /** v2 命令 → 二进制帧；未覆盖的 cmd 仍回退 JSON 行，保证前向兼容。 */
@@ -98,6 +113,7 @@ public class ControlClient {
                     j.optInt("fps", 30), j.optBoolean("audio", false),
                     j.optString("pkg", ""), j.optString("label", ""));
             case "switch": return ControlMessage.switchTo(j.optString("pkg", ""), j.optString("label", ""));
+            case "get_logs": return ControlMessage.simple(ControlMessage.TYPE_GET_LOGS);
             case "stop": return ControlMessage.simple(ControlMessage.TYPE_STOP);
             case "ping": return ControlMessage.simple(ControlMessage.TYPE_PING);
             default: return null;

@@ -33,6 +33,7 @@ public final class ControlMessage {
     public static final byte TYPE_PING = 12;
     public static final byte TYPE_READY = 13;
     public static final byte TYPE_ERROR = 14;
+    public static final byte TYPE_GET_LOGS = 15;
 
     public static final byte FRAME_JSON = 0x7B; // '{'
 
@@ -64,6 +65,7 @@ public final class ControlMessage {
                     return "{\"cmd\":\"switch\",\"pkg\":\"" + esc(pkg)
                             + "\",\"label\":\"" + esc(m.text(lo + 2, ln)) + "\"}";
                 }
+                case TYPE_GET_LOGS: return "{\"cmd\":\"get_logs\"}";
                 case TYPE_STOP: return "{\"cmd\":\"stop\"}";
                 case TYPE_PING: return "{\"cmd\":\"ping\"}";
                 case TYPE_RESET_VIDEO: return "{\"cmd\":\"reset_video\"}";

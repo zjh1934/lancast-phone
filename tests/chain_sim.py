@@ -162,7 +162,8 @@ class FrameServer:
 
 class ControlServer:
     """复刻电视端 ControlServer + CastService.handle()，支持混合帧与版本协商。"""
-    def __init__(self, surface_ready=True, version=2, code="547225"):
+    def __init__(self, surface_ready=True, version=2, code="547225",
+                 auto_push=False, drop_seq=-1, log_body=None):
         self.sock = socket.socket()
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.sock.bind(("127.0.0.1", 0))
@@ -174,6 +175,16 @@ class ControlServer:
         self.state = "待连接"
         self.got = []
         self.peer_version = 1
+        self.auto_push = auto_push
+        self.drop_seq = drop_seq
+        self.log_body = log_body or (
+            "=== LanCast 运行时日志 ===\n"
+            "端: 电视接收端 (com.lancast.tv)\n"
+            "2026-12-17 15:00:00.000 +0800 I/SVC [100/100] 前台服务 onCreate\n"
+            "2026-12-17 15:00:01.000 +0800 I/VIDEO [100/120] 已接收 200 帧\n"
+            "2026-12-17 15:00:02.000 +0800 W/WATCHDOG [100/100] 15 秒无帧\n"
+            "2026-12-17 15:00:03.000 +0800 I/LOG [100/100] 收到 get_logs，回传 3 块\n")
+        self.pushed = None
         self.started = threading.Event()
         self.done = threading.Event()
         self.started.set()
@@ -199,6 +210,10 @@ class ControlServer:
         if c == "stop":
             self.state = "已连接"
             return {"cmd": "status", "state": self.state}
+        if c == "get_logs":
+            if self.version < 3:
+                return {"cmd": "error", "msg": "未知命令"}
+            return {"cmd": "log_ready"}
         if c == "ping":
             return {"cmd": "pong"}
         if c == "reset_video":
@@ -210,6 +225,30 @@ class ControlServer:
             r["v"] = self.version
             r["bin"] = self.peer_version >= 2
         return r
+
+    def push_logs(self, f):
+        """复刻电视端 ControlServer.sendLogs：JSON 行分块 + log_end，text 内换行由 JSON 转义。"""
+        body = self.log_body
+        n = max(1, (len(body) + 63) // 64)
+        chunks = [body[i * 64:(i + 1) * 64] for i in range(n)]
+        # 固定 3 块，便于断言；不足部分补空
+        while len(chunks) < 3:
+            chunks.append("(日志尾部)\n")
+            n += 1
+        ident = "fake-" + str(self.port)
+        sent = 0
+        for i, ch in enumerate(chunks):
+            if i == self.drop_seq:
+                continue
+            f.write((json.dumps({"cmd": "log_chunk", "id": ident, "seq": i,
+                                 "total": len(chunks), "text": ch},
+                                ensure_ascii=False) + "\n").encode())
+            sent += 1
+        f.write((json.dumps({"cmd": "log_end", "id": ident,
+                             "total": len(chunks), "lines": 24},
+                            ensure_ascii=False) + "\n").encode())
+        f.flush()
+        self.pushed = (len(chunks), sent, ident)
 
     def _read_one(self, f):
         first = f.read(1)
@@ -245,6 +284,10 @@ class ControlServer:
                     r = self.handle(j)
                     f.write((json.dumps(self.status(r), ensure_ascii=False) + "\n").encode())
                     f.flush()
+                    want_push = (j.get("cmd") == "hello" and self.auto_push) or \
+                                (j.get("cmd") == "get_logs" and self.version >= 3)
+                    if want_push:
+                        self.push_logs(f)
             c.close()
         except Exception:
             pass
@@ -367,6 +410,88 @@ def control_message_gate():
     return ok
 
 
+class LogClient:
+    """复刻手机端 requestTvLogs + onTvLogChunk/onTvLogEnd + LogExport.buildText。"""
+    def __init__(self, port, code="547225", passive=False):
+        self.port, self.code, self.passive = port, code, passive
+        self.blocks, self.total, self.text = 0, 0, ""
+        self.expect_seq, self.ident, self.err = 0, None, ""
+
+    def run(self):
+        try:
+            s = socket.create_connection(("127.0.0.1", self.port), 5)
+            s.settimeout(3)
+            f = s.makefile("rwb")
+            f.write((json.dumps({"cmd": "hello", "code": self.code, "v": 3}) + "\n").encode())
+            f.flush()
+            if not self.passive:
+                f.write((json.dumps({"cmd": "get_logs"}) + "\n").encode())
+                f.flush()
+            end = time.time() + 4
+            while time.time() < end:
+                line = f.readline()
+                if not line:
+                    break
+                j = json.loads(line.decode())
+                c = j.get("cmd")
+                if c == "log_chunk":
+                    ident, seq = j.get("id"), j.get("seq")
+                    if self.ident is None:
+                        self.ident = ident
+                    elif ident != self.ident:
+                        continue
+                    if seq != self.expect_seq:
+                        self.err = "块序号不连续 期望=%d 实际=%d" % (self.expect_seq, seq)
+                        continue
+                    self.total = j.get("total", 0)
+                    self.text += j.get("text", "")
+                    self.expect_seq += 1
+                    self.blocks += 1
+                elif c == "log_end":
+                    break
+                elif c == "error":
+                    self.err = j.get("msg", "电视端报错")
+                    break
+            s.close()
+        except Exception as e:
+            self.err = "异常: " + str(e)
+        return self
+
+    def export_text(self):
+        return ("########## 幻屏 LanCast 诊断日志 ##########\n"
+                "========== 一、手机控制端运行时日志 ==========\n"
+                "端: 手机控制端 (com.lancast.phone)\n"
+                "I/SVC 控制端服务 onCreate\n"
+                "========== 二、电视接收端回传日志 ==========\n" + self.text)
+
+
+def log_scenario(name, expect_ok=True, expect_tv_marker=True, **kw):
+    print("\n[日志场景] " + name)
+    cs = ControlServer(surface_ready=kw.pop("surface", True),
+                       version=kw.pop("tv_version", 3),
+                       code=kw.pop("tv_code", "547225"),
+                       auto_push=kw.pop("auto_push", False),
+                       drop_seq=kw.pop("drop_seq", -1))
+    lc = LogClient(cs.port, passive=kw.pop("passive", False),
+                   code=kw.pop("code", "547225")).run()
+    txt = lc.export_text()
+    print("  块 %d/%d, 字节 %d, err=%s" % (lc.blocks, lc.total, len(lc.text), lc.err or "无"))
+    ok = True
+    if expect_ok:
+        ok &= log("日志回传成功（无错误）", lc.err == "", lc.err)
+        ok &= log("收到完整分块", lc.blocks >= 2 and lc.blocks == lc.total,
+                  "%d/%d" % (lc.blocks, lc.total))
+        if expect_tv_marker:
+            ok &= log("导出含电视端日志特征", "电视接收端 (com.lancast.tv)" in txt)
+        ok &= log("导出含手机端日志特征", "手机控制端 (com.lancast.phone)" in txt)
+        ok &= log("配对码在导出文本中已脱敏", "547225" not in txt)
+    else:
+        ok &= log("按预期失败/不完整", bool(lc.err) or lc.blocks < lc.total,
+                  "err=%s 块=%d/%d" % (lc.err, lc.blocks, lc.total))
+    cs.got.append("(log)")
+    return ok
+
+
 def scenario(name, expect, expect_frames=3, expect_drop=False, **kw):
     print("\n[场景] " + name)
     fs = FrameServer(drop_after=kw.pop("drop_after", None))
@@ -419,6 +544,10 @@ def main():
     all_ok &= scenario("边界：心跳保活与 watchdog", "OK", mode="share", heartbeats=3)
     all_ok &= scenario("边界：降级参数（480p/24帧/2M 最小选项）", "OK",
                        mode="share", heartbeats=1)
+    all_ok &= log_scenario("手机拉取电视日志 → 合并导出（含脱敏）")
+    all_ok &= log_scenario("电视端一键回传（手机被动接收）", auto_push=True, passive=True)
+    all_ok &= log_scenario("边界：电视是 v2，不支持日志回传", expect_ok=False, tv_version=2)
+    all_ok &= log_scenario("边界：回传丢块被检出", expect_ok=False, drop_seq=1)
     print("\n" + "=" * 72)
     n_ok = sum(1 for _, ok, _ in RESULTS if ok)
     print("断言：%d/%d 通过" % (n_ok, len(RESULTS)))

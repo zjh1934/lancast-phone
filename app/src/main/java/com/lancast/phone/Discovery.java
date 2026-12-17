@@ -60,6 +60,8 @@ public class Discovery {
                     if (a != null) {
                         String ip = a[3];
                         if ("0.0.0.0".equals(ip)) ip = p.getAddress().getHostAddress();
+                        RuntimeLog.d("DISCOVER", "UDP 发现电视 " + a[2] + " @ " + ip
+                                + " code=" + RuntimeLog.redact(a[4]));
                         cb.onTv(a[2], ip, a[4]);
                     }
                 } catch (java.net.SocketTimeoutException ignored) {
@@ -100,8 +102,11 @@ public class Discovery {
                         code = name.substring(k + 1);
                         name = name.substring(0, k);
                     }
-                    if (info.getHost() != null)
+                    if (info.getHost() != null) {
+                        RuntimeLog.d("DISCOVER", "NSD 发现电视 " + name + " @ "
+                                + info.getHost().getHostAddress());
                         cb.onTv(name, info.getHost().getHostAddress(), code);
+                    }
                 }
             });
         } catch (Throwable ignored) {}

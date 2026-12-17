@@ -540,6 +540,90 @@
                         android:textSize="12sp"
                         android:lineSpacingExtra="4dp" />
                 </LinearLayout>
+
+                <!-- 日志与诊断：找 bug 用。拉取电视日志 → 合并导出 → 发给开发者 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_card"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="日志与诊断"
+                        android:textColor="@color/primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="两端运行时日志自动落盘（状态、命令、帧、异常、崩溃）。拉取电视日志后导出，一份文件就能还原整条链路。"
+                        android:textColor="@color/on_surface_variant"
+                        android:textSize="12sp" />
+                    <TextView
+                        android:id="@+id/tv_log_info"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="手机日志 0 行 · 电视日志 未接收"
+                        android:textColor="#CBD5E1"
+                        android:textSize="12sp" />
+                    <Button
+                        android:id="@+id/btn_fetch_logs"
+                        android:layout_width="match_parent"
+                        android:layout_height="40dp"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_primary"
+                        android:text="拉取电视日志（电视端也可一键回传）"
+                        android:textColor="@color/on_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                    <Button
+                        android:id="@+id/btn_export_logs"
+                        android:layout_width="match_parent"
+                        android:layout_height="40dp"
+                        android:layout_marginTop="8dp"
+                        android:background="#1B2A40"
+                        android:text="导出全部日志（手机 + 电视，一键发送）"
+                        android:textColor="#CBD5E1"
+                        android:textSize="13sp" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+                        <Button
+                            android:id="@+id/btn_saveas_logs"
+                            android:layout_width="0dp"
+                            android:layout_height="36dp"
+                            android:layout_weight="1"
+                            android:background="#1B2A40"
+                            android:text="另存为文件"
+                            android:textColor="#CBD5E1"
+                            android:textSize="13sp" />
+                        <Button
+                            android:id="@+id/btn_clear_logs"
+                            android:layout_width="0dp"
+                            android:layout_height="36dp"
+                            android:layout_marginStart="8dp"
+                            android:layout_weight="1"
+                            android:background="#1B2A40"
+                            android:text="清空本机日志"
+                            android:textColor="#CBD5E1"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="日志只存在本机私有目录；导出时配对码自动掩码，IP / 包名 / 错误栈保留用于排错。"
+                        android:textColor="@color/on_surface_variant"
+                        android:textSize="12sp"
+                        android:lineSpacingExtra="4dp" />
+                </LinearLayout>
             </LinearLayout>
         </ScrollView>
     </FrameLayout>

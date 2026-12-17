@@ -43,6 +43,7 @@ public class CastService extends Service {
     public static final String ACTION_STATUS = "com.lancast.phone.STATUS";
     public static final String ACTION_KEY   = "com.lancast.phone.KEY";
     public static final String ACTION_TOUCH = "com.lancast.phone.TOUCH";
+    public static final String ACTION_GET_LOGS = "com.lancast.phone.GET_LOGS";
 
     private static volatile CastService sInstance;
     public static boolean isCasting() { CastService s = sInstance; return s != null && s.casting; }
@@ -67,6 +68,8 @@ public class CastService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        RuntimeLog.init(this);
+        RuntimeLog.i("SVC", "控制端服务 onCreate");
         sInstance = this;
         mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         makeChannel();
@@ -126,6 +129,7 @@ public class CastService extends Service {
                     i.getFloatExtra("fx", 0f), i.getFloatExtra("fy", 0f));
             return START_STICKY;
         }
+        if (ACTION_GET_LOGS.equals(a)) { requestTvLogs(); return START_STICKY; }
         if (ACTION_SWITCH.equals(a)) {
             doSwitch(i.getStringExtra("pkg"), i.getStringExtra("label"), i.getStringExtra("component"));
             return START_STICKY;
@@ -149,6 +153,9 @@ public class CastService extends Service {
             //  share  = MediaProjection「共享某个应用」，手机前台照常用（默认，免 Shizuku）
             //  screen = MediaProjection「整个屏幕」
             //  app    = Shizuku/shell 可信虚拟屏 + am start --display，代码内可随时换台
+            RuntimeLog.event("START", "请求投屏 host=" + host + " mode=" + mode
+                    + " pkg=" + pkg + " " + w + "x" + h + "@" + fps + " bit=" + bitrate
+                    + " audio=" + audio + " 投影令牌=" + (projectionData != null));
             needProjection = "share".equals(mode) || "screen".equals(mode);
             if (!needProjection) audio = false; // 声音需要投影令牌，app 模式不弹框
             startFg(needProjection);
@@ -169,6 +176,14 @@ public class CastService extends Service {
                 main.post(() -> { stopCast(false); stopSelf(); });
             } else if ("request_key".equals(cmd)) {
                 injectKey(j.optInt("key", 0));
+            } else if ("log_chunk".equals(cmd)) {
+                onTvLogChunk(j);
+            } else if ("log_end".equals(cmd)) {
+                onTvLogEnd(j);
+            } else if ("error".equals(cmd) && (tvLogId != null || tvLogPending)) {
+                RuntimeLog.w("TVLOG", "电视端回报错误: " + j.optString("msg", ""));
+                broadcast("电视日志", "电视端不支持日志回传，请把电视端升到 1.7");
+                clearTvLogSession();
             }
         }
         @Override public void onGone() {
@@ -198,8 +213,12 @@ public class CastService extends Service {
 
     private void runStart() {
         try {
+            ControlClient old = control;
+            if (old != null) old.close();
             control = new ControlClient();
-            if (!control.connect(host, controlCb)) throw new Exception("连不上电视，检查 IP 和同一 WiFi");
+            if (!control.connect(host, controlCb))
+                throw new Exception("连不上电视，检查 IP 和同一 WiFi");
+            RuntimeLog.i("CTRL", "控制通道已连接 " + host + ":" + Protocol.CONTROL_PORT);
             report("控制通道已连接，正在校验配对码");
             control.send(new JSONObject().put("cmd", "hello").put("code", code)
                     .put("device", Build.MODEL).put("v", Protocol.VERSION));
@@ -208,7 +227,9 @@ public class CastService extends Service {
                 throw new Exception(r == null ? "电视无响应" : r.optString("msg", "配对码不正确"));
             tvName = r.optString("tv", host);
             // 版本协商：电视回 v=2/bin=true 才把后续命令切成 scrcpy 风格二进制控制消息
-            boolean bin = r.optInt("v", 1) >= Protocol.VERSION && r.optBoolean("bin", false);
+            boolean bin = r.optInt("v", 1) >= 2 && r.optBoolean("bin", false);
+            RuntimeLog.event("PROTO", "协商结果 手机v=" + Protocol.VERSION
+                    + " 电视v=" + r.optInt("v", 1) + " bin=" + bin);
             control.setBinary(bin);
             report(bin ? "控制协议 v2（二进制控制消息）" : "控制协议 v1（JSON 兼容）");
 
@@ -220,12 +241,14 @@ public class CastService extends Service {
             if (ready == null || !"ready".equals(ready.optString("cmd")))
                 throw new Exception("电视未就绪：" + (ready == null ? "无响应" : ready.optString("msg", "未知")) );
             report("电视已就绪，建立视频通道");
+            RuntimeLog.event("PROTO", "电视 ready，视频端口 " + ready.optInt("port", Protocol.VIDEO_PORT));
 
             videoSocket = new Socket();
             videoSocket.connect(new InetSocketAddress(host, Protocol.VIDEO_PORT), 5000);
             videoSocket.setTcpNoDelay(true);
             videoSocket.setSendBufferSize(512 * 1024);
             videoOut = videoSocket.getOutputStream();
+            RuntimeLog.i("VIDEO", "视频通道已连接 " + host + ":" + Protocol.VIDEO_PORT);
 
             Encoder.Sink sink = (t, b, o, l) -> {
                 try { Protocol.writeFrame(videoOut, t, b, o, l); }
@@ -287,6 +310,8 @@ public class CastService extends Service {
             }
 
             casting = true;
+            RuntimeLog.event("CAST", "投屏链路就绪 mode=" + mode + " pkg=" + pkg
+                    + " displayId=" + (vscreen == null ? -1 : vscreen.id()));
             startWatchdog();
             Config.pushRecent(this, pkg, label, component);
             Config.saveTv(this, tvName, host, code);
@@ -294,6 +319,7 @@ public class CastService extends Service {
             broadcast("正在投屏", label + " → " + tvName);
         } catch (Exception e) {
             Log.w(TAG, "启动投屏失败", e);
+            RuntimeLog.e("START", "启动失败: " + android.util.Log.getStackTraceString(e));
             fail(e.getMessage() == null ? "启动失败" : e.getMessage());
         }
     }
@@ -349,6 +375,8 @@ public class CastService extends Service {
         if (displayId < 0) return;
         final int x = (int) (Math.max(0f, Math.min(1f, fx)) * w);
         final int y = (int) (Math.max(0f, Math.min(1f, fy)) * h);
+        RuntimeLog.d("TOUCH", "注入触摸 action=" + action + " (" + x + "," + y
+                + ") display=" + displayId);
         new Thread(() -> {
             int r = Privilege.injectTouch(displayId, action, x, y);
             if (r == 0) return;
@@ -489,6 +517,7 @@ public class CastService extends Service {
     }
 
     private void fail(String msg) {
+        RuntimeLog.e("FAIL", msg);
         broadcast("失败", msg);
         clean(false);
         casting = false;
@@ -504,6 +533,7 @@ public class CastService extends Service {
     }
 
     private void clean(boolean tellTv) {
+        RuntimeLog.i("CLEAN", "清理链路 tellTv=" + tellTv);
         watchdogOn = false;
         if (encoder != null) encoder.stop();
         try { if (mirror != null) mirror.release(); } catch (Exception ignored) {}
@@ -534,9 +564,12 @@ public class CastService extends Service {
                 if (!watchdogOn || !casting) break;
                 try {
                     OutputStream o = videoOut;
-                    if (o == null) { main.post(() -> fail("视频通道已断开")); break; }
+                    if (o == null) { RuntimeLog.e("WATCHDOG", "视频通道已断开"); main.post(() -> fail("视频通道已断开")); break; }
                     Protocol.writeFrame(o, Protocol.T_HEARTBEAT, new byte[0], 0, 0);
-                } catch (IOException e) { main.post(() -> fail("心跳发送失败，码流中断")); break; }
+                } catch (IOException e) {
+                    RuntimeLog.e("WATCHDOG", "心跳发送失败: " + e);
+                    main.post(() -> fail("心跳发送失败，码流中断")); break;
+                }
                 ControlClient c = control;
                 if (c != null && !c.isConnected()) controlCb.onGone();
             }
@@ -547,6 +580,7 @@ public class CastService extends Service {
 
     /** 每一步都落盘：Activity 切走后 statusReceiver 已注销，回来仍能读到卡在哪一步。 */
     private void report(String step) {
+        RuntimeLog.i("STEP", step);
         Config.setStep(this, step);
         main.post(() -> broadcast("正在连接", step));
     }
@@ -562,9 +596,129 @@ public class CastService extends Service {
             detail = (detail == null ? "" : detail)
                     + (vscreen.isShellMode() ? " · 可信后台屏" : " · 公开屏");
         }
+        RuntimeLog.i("STATE", "状态=" + state + " | " + (detail == null ? "" : detail));
         Config.setStatus(this, state, detail, casting);
         sendBroadcast(new Intent(ACTION_STATUS).setPackage(getPackageName())
                 .putExtra("state", state).putExtra("detail", detail).putExtra("casting", casting));
+    }
+
+    // ===== 电视日志回传：请求 → 分块接收 → 落盘 → 导出 =====
+    private String tvLogId;
+    private int tvTotal, tvGot, tvExpectSeq;
+    private StringBuilder tvBuf;
+    private boolean tvLogPending;
+
+    /** 向电视请求详细日志；没投屏时也自建一条轻量控制连接，不弹共享框、不占前台。 */
+    private void requestTvLogs() {
+        if (!ensureLogControl()) return;
+        ControlClient c = control;
+        tvLogId = null; tvTotal = 0; tvGot = 0; tvExpectSeq = 0;
+        tvBuf = new StringBuilder(); tvLogPending = true;
+        try {
+            boolean ok = c.send(new JSONObject().put("cmd", "get_logs"));
+            RuntimeLog.event("TVLOG", "已请求电视日志，等待电视回传 发送=" + ok);
+            broadcast("电视日志", ok ? "已请求，等待电视回传…" : "请求发送失败，检查控制通道");
+        } catch (Exception e) {
+            RuntimeLog.e("TVLOG", "请求构造失败 " + e);
+            broadcast("电视日志", "请求失败：" + e);
+            return;
+        }
+        main.postDelayed(() -> {
+            if (!tvLogPending && tvLogId == null) return;
+            RuntimeLog.w("TVLOG", "回传超时：收到 " + tvGot + "/" + tvTotal + " 块");
+            broadcast("电视日志", "回传超时（" + tvGot + "/" + tvTotal
+                    + " 块），可重试；电视端也可连按两次【信息】键回传");
+            clearTvLogSession();
+        }, 9000);
+    }
+
+    /** 无投屏时用 remembered IP/配对码建一条仅收日志的控制连接。 */
+    private boolean ensureLogControl() {
+        ControlClient c = control;
+        if (c != null && c.isConnected()) return true;
+        String h = Config.lastHost(this), cd = Config.lastCode(this);
+        if (h == null || h.isEmpty()) {
+            RuntimeLog.w("TVLOG", "无已记住的电视 IP");
+            broadcast("电视日志", "先在【设置→同一 WiFi 下的电视】里选电视或手动填 IP");
+            return false;
+        }
+        ControlClient n = new ControlClient();
+        if (!n.connect(h, controlCb)) {
+            RuntimeLog.e("TVLOG", "日志控制连接失败 " + h);
+            broadcast("电视日志", "连不上电视 " + h + "，检查同一 WiFi 与 IP");
+            return false;
+        }
+        control = n;
+        try {
+            n.send(new JSONObject().put("cmd", "hello").put("code", cd == null ? "" : cd)
+                    .put("device", Build.MODEL).put("v", Protocol.VERSION));
+        } catch (Exception ignored) {}
+        RuntimeLog.event("TVLOG", "为日志建立轻量控制连接 " + h);
+        // 非投屏时的连接不常驻，20 秒后回收，避免占着电视的控制端口
+        main.postDelayed(() -> {
+            ControlClient x = control;
+            if (x == n && !casting && tvLogId == null && !tvLogPending) {
+                x.close();
+                if (control == x) control = null;
+                RuntimeLog.i("TVLOG", "轻量控制连接已回收");
+            }
+        }, 20000);
+        return true;
+    }
+
+    private void onTvLogChunk(JSONObject j) {
+        String id = j.optString("id", "");
+        if (tvLogId == null) {
+            // 电视端遥控器「一键回传」主动推送：没有请求会话也要收
+            tvLogId = id; tvTotal = 0; tvGot = 0; tvExpectSeq = 0;
+            tvBuf = new StringBuilder(); tvLogPending = false;
+            RuntimeLog.event("TVLOG", "日志块到达 id=" + id + "（本端请求或电视主动回传）");
+            broadcast("电视日志", "电视端正在主动回传日志…");
+        }
+
+        int seq = j.optInt("seq", -1), total = j.optInt("total", -1);
+        if (!id.equals(tvLogId)) { RuntimeLog.w("TVLOG", "忽略旧会话块 id=" + id); return; }
+        if (seq != tvExpectSeq) {
+            RuntimeLog.e("TVLOG", "块序号不连续 期望=" + tvExpectSeq + " 实际=" + seq);
+            return;
+        }
+        tvTotal = total;
+        tvBuf.append(j.optString("text", ""));
+        tvExpectSeq++;
+        tvGot++;
+        if (tvGot == 1 || tvGot % 5 == 0)
+            broadcast("电视日志", "接收中 " + tvGot + "/" + tvTotal + " 块");
+    }
+
+    private void onTvLogEnd(JSONObject j) {
+        if (tvLogId == null || !j.optString("id", "").equals(tvLogId)) return;
+        tvLogPending = false;
+        int total = j.optInt("total", tvTotal);
+        if (tvGot < total) {
+            RuntimeLog.e("TVLOG", "回传提前结束，缺 " + (total - tvGot) + " 块");
+            broadcast("电视日志", "回传不完整（" + tvGot + "/" + total + "），已保存收到的部分");
+        } else {
+            RuntimeLog.event("TVLOG", "回传完成 " + tvGot + " 块 / " + j.optInt("lines", 0) + " 行");
+        }
+        boolean ok = RuntimeLog.saveTvLog(this, tvBuf.toString(), tvGot, total);
+        broadcast("电视日志", ok ? "已收到电视日志 " + tvGot + "/" + total
+                + " 块，可在【导出全部日志】里带上它" : "保存电视日志失败，见手机日志");
+        clearTvLogSession();
+        if (!casting) {
+            main.postDelayed(() -> {
+                ControlClient c = control;
+                if (c != null && !casting) {
+                    c.close();
+                    control = null;
+                    RuntimeLog.i("TVLOG", "回传完成，轻量控制连接关闭");
+                }
+            }, 12000);
+        }
+    }
+
+    private void clearTvLogSession() {
+        tvLogId = null; tvBuf = null; tvTotal = 0; tvGot = 0; tvExpectSeq = 0;
+        tvLogPending = false;
     }
 
     @Override public IBinder onBind(Intent i) { return null; }

@@ -14,7 +14,7 @@ public final class Protocol {
     public static final String NSD_TYPE   = "_lancast._tcp.";
     public static final String SERVICE_NAME = "LanCast";
     public static final String MAGIC      = "LANCAST";
-    public static final int VERSION      = 2; // 1=纯 JSON 控制；2=二进制控制消息 + 心跳 + 版本协商
+    public static final int VERSION      = 3; // 1=纯 JSON 控制；2=二进制控制消息 + 心跳 + 版本协商；3=日志回传通道
 
     public static final byte T_CONFIG       = 0; // H.264 SPS/PPS
     public static final byte T_FRAME        = 1;

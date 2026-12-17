@@ -85,6 +85,30 @@ Shizuku 官方介绍里明确写过传统做法的缺点："其中每个『执�
 
 **构建容错**：GitHub 共享 runner 常被 Maven Central `429 Too Many Requests` 限流，而 `jsr305-3.0.2.pom` 是 Shizuku/androidx 传递进来的编译期注解库、运行时用不到。1.6 在 `app/build.gradle` 用 `configurations.configureEach { exclude ... }` 直接不解析它，并在 `gradle.properties` 设 Gradle 内部退避（10 次、初始 500ms）；workflow 只在日志命中限流特征时条件重试并退避，真实编译错误立即失败、不重试。环境抖动不再伪装成代码错误，也不需要重推代码。
 
+## 1.7：详细运行时日志 + 电视日志回传 + 一键导出
+
+这版专门为"找 bug"做的，两端都自动记运行时日志，不用连电脑、不用 logcat 权限：
+
+**记什么**
+- 两端 `RuntimeLog`：时间戳 / 级别 / 标签 / pid-tid / 消息，同时写系统日志与应用私有文件（`<filesDir>/logs/runtime.log`，256 KB 轮转 `runtime.1.log`），内存保留最近 4000 行供快速回传
+- 启动时写 HEADER：端、版本、versionCode、协议版本、机型、Android 版本、ABI、时区
+- 链路每一步：START 参数、hello 协商结果、控制/视频连接、编码器、投影回调、状态迁移、心跳/watchdog、重连、按键与触摸注入、落点校验、失败栈、清理
+- **崩溃钩子**：未捕获异常先落盘再交回系统默认处理
+- 配对码自动掩码（`54****`）；IP、包名、端口、错误栈保留用于排错
+
+**怎么把电视日志弄到手机**
+- 手机端【设置 → 日志与诊断 → 拉取电视日志】：不投屏、不弹共享框也能用，用记住的 IP/配对码建一条轻量控制连接，发 `get_logs`
+- 电视端分块回传：控制 socket 上一行一个 JSON（`log_chunk` 带 id/seq/total/text，`log_end` 收尾），text 内换行由 JSON 转义，天然不粘包；不新开端口、不影响视频通道
+- 电视端也能**一键**：连按两次遥控器【信息】键，或在【菜单】诊断面板里选「一键回传日志到手机」；手机端对主动推送的块会开被动会话接收
+- 手机端校验 id、seq 连续、块数完整，9 秒超时明确提示；落盘到 `tv_runtime.log`
+
+**怎么导出**
+- 【导出全部日志（手机 + 电视，一键发送）】：合并成一份 txt，通过 `FileProvider` + `ACTION_SEND` 临时授权发给微信/邮件/文件管理器，**不需要任何存储权限**
+- 【另存为文件】：`ACTION_CREATE_DOCUMENT` 系统选择器，卸载 App 后文件仍在
+- 【清空本机日志】；导出文本里含"最后状态 / 最后步骤"，一份文件就能还原整条链路
+
+**借鉴**：scrcpy `Ln.java` 的分级与双输出；Android Developers「日志信息泄露」建议"详细日志用内部存储自己管理"；「从共享存储空间访问文档」「FileProvider」的存储访问框架；控制 socket 复用 scrcpy `DeviceMessage` 方向。详见 `THIRD_PARTY.md` 1.7 节。
+
 ## 链路模仿测试
 
 `tests/chain_sim.py` 用纯标准库复刻两端的 `ControlServer`/`VideoServer`、`Protocol` 分帧与 `CastService.runStart()` 分支，实际起本地 TCP 收发 JSON 与视频帧，覆盖：旧默认路径的断点复现、Shizuku FakeContext 缺失、电视 Surface 未就绪、以及 1.4 三条链路的端到端帧到达。**CI 编译前必跑，不通过不发版**。

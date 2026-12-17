@@ -51,7 +51,7 @@ public class MainActivity extends Activity {
     private static final int REQ_PERM = 1002;
     private static final int REQ_SHIZUKU = 1003;
 
-    private TextView tvNet, tvShizuku, tvStatus, tvChip, tvTvName, tvAppName, tvChain, tvMode;
+    private TextView tvNet, tvShizuku, tvStatus, tvChip, tvTvName, tvAppName, tvChain, tvMode, tvLogInfo;
     private Button btnMode;
     private RadioButton rbShare;
     private EditText etIp, etCode, etSearch;
@@ -95,6 +95,7 @@ public class MainActivity extends Activity {
             btnStop.setAlpha(casting ? 1f : 0.5f);
             cardKeys.setAlpha(casting ? 1f : 0.6f);
             refreshHero();
+            refreshLogInfo();
         }
     };
 
@@ -106,6 +107,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        RuntimeLog.init(this);
+        RuntimeLog.i("UI", "MainActivity onCreate");
         // Android 15(targetSdk35) 起强制无边框；Android 16 连 opt-out 都移除。
         // Views 体系用 WindowCompat.setDecorFitsSystemWindows(..., false) 统一各版本表现
         // （enableEdgeToEdge() 属于 androidx.activity，不引额外依赖），再由 setupInsets() 精确避让。
@@ -124,6 +127,7 @@ public class MainActivity extends Activity {
         discovery.start();
         askPermissions();
         refreshPrivilege();
+        refreshLogInfo();
         tvShizuku.postDelayed(new Runnable() {
             @Override public void run() {
                 Privilege.ensure();
@@ -168,12 +172,37 @@ public class MainActivity extends Activity {
         btnShizuku = findViewById(R.id.btn_shizuku);
         btnManual = findViewById(R.id.btn_manual);
         cardKeys = findViewById(R.id.card_keys);
+        tvLogInfo = findViewById(R.id.tv_log_info);
 
-        btnStart.setOnClickListener(v -> startCast());
+        btnStart.setOnClickListener(v -> { RuntimeLog.event("UI", "点击 开始投屏"); startCast(); });
         btnMode.setOnClickListener(v -> cycleMode());
-        btnStop.setOnClickListener(v -> startService(new Intent(this, CastService.class)
-                .setAction(CastService.ACTION_STOP)));
+        btnStop.setOnClickListener(v -> {
+            RuntimeLog.event("UI", "点击 停止投屏");
+            startService(new Intent(this, CastService.class)
+                    .setAction(CastService.ACTION_STOP));
+        });
         btnShizuku.setOnClickListener(v -> shizukuGuide());
+        findViewById(R.id.btn_fetch_logs).setOnClickListener(v -> {
+            RuntimeLog.event("UI", "用户点击 拉取电视日志");
+            startService(new Intent(this, CastService.class)
+                    .setAction(CastService.ACTION_GET_LOGS));
+            toast("已请求，接收状态看首页胶囊");
+        });
+        findViewById(R.id.btn_export_logs).setOnClickListener(v -> {
+            RuntimeLog.event("UI", "用户点击 导出全部日志");
+            if (!LogExport.share(this)) toast("导出失败，详情见本机日志");
+        });
+        findViewById(R.id.btn_saveas_logs).setOnClickListener(v -> LogExport.saveAs(this));
+        findViewById(R.id.btn_clear_logs).setOnClickListener(v ->
+                new AlertDialog.Builder(this)
+                        .setTitle("清空本机日志")
+                        .setMessage("手机与电视日志、导出副本都会删除；不影响软件运行。")
+                        .setPositiveButton("清空", (d, w) -> {
+                            RuntimeLog.clear(this);
+                            refreshLogInfo();
+                            toast("日志已清空");
+                        })
+                        .setNegativeButton("取消", null).show());
         btnManual.setOnClickListener(v -> {
             chosenIp = etIp.getText().toString().trim();
             chosenCode = etCode.getText().toString().trim();
@@ -525,7 +554,19 @@ public class MainActivity extends Activity {
                 pendingStart.putExtra("projection_data", data);
                 launch();
             } else toast("已取消录屏授权");
+        } else if (req == LogExport.REQ_SAVE_AS) {
+            if (res == RESULT_OK && data != null && data.getData() != null)
+                toast(LogExport.writeTo(this, data.getData()) ? "已另存为日志" : "另存失败");
         }
+    }
+
+    private void refreshLogInfo() {
+        if (tvLogInfo == null) return;
+        String tv = RuntimeLog.tvLog(this);
+        int tvBytes = tv == null ? 0 : tv.getBytes().length;
+        tvLogInfo.setText("手机日志 " + RuntimeLog.lineCount() + " 行 · 电视日志 "
+                + (tvBytes == 0 ? "未接收" : tvBytes / 1024 + " KB（已落盘）")
+                + " · 最后状态 " + Config.lastState(this));
     }
 
     private void askPermissions() {
@@ -557,6 +598,7 @@ public class MainActivity extends Activity {
         btnStart.setAlpha(!casting ? 1f : 0.5f);
         btnStop.setAlpha(casting ? 1f : 0.5f);
         cardKeys.setAlpha(casting ? 1f : 0.6f);
+        refreshLogInfo();
     }
 
     @Override protected void onPause() {

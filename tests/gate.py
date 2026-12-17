@@ -206,6 +206,58 @@ def lint_equivalent_gate():
     check("隐藏 API 反射已标注 lint 抑制（等价 lintVitalRelease）", not bad, str(bad))
 
 
+def feature_gate():
+    """W3/W10：新交付功能必须能在源码里被静态确认存在，不能"改了但没接上"。
+
+    1.7 日志链路：两端日志组件、电视分块回传、手机接收/落盘/导出、协议版本、UI 入口。
+    """
+    def txt(p):
+        return open(p, encoding="utf-8").read() if os.path.exists(p) else ""
+
+    ph, tv = PHONE, TV
+    need = {
+        "手机 RuntimeLog.java": ph + "/app/src/main/java/com/lancast/phone/RuntimeLog.java",
+        "电视 RuntimeLog.java": tv + "/app/src/main/java/com/lancast/tv/RuntimeLog.java",
+        "手机 LogExport.java": ph + "/app/src/main/java/com/lancast/phone/LogExport.java",
+        "FileProvider 路径": ph + "/app/src/main/res/xml/file_paths.xml",
+    }
+    for name, p in need.items():
+        check(name + " 存在", os.path.exists(p))
+
+    pm = txt(ph + "/app/src/main/AndroidManifest.xml")
+    check("manifest 注册 FileProvider", "androidx.core.content.FileProvider" in pm
+          and ".fileprovider" in pm)
+    lay = txt(ph + "/app/src/main/res/layout/activity_main.xml")
+    for rid in ("btn_fetch_logs", "btn_export_logs", "btn_saveas_logs",
+                "btn_clear_logs", "tv_log_info"):
+        check("布局含 " + rid, 'android:id="@+id/' + rid + '"' in lay)
+    svc = txt(ph + "/app/src/main/java/com/lancast/phone/CastService.java")
+    check("手机端接收 log_chunk/log_end", '"log_chunk".equals(cmd)' in svc
+          and '"log_end".equals(cmd)' in svc and "ACTION_GET_LOGS" in svc)
+    check("手机端有导出合并文本", "二、电视接收端回传日志" in
+          txt(ph + "/app/src/main/java/com/lancast/phone/LogExport.java"))
+    tcs = txt(tv + "/app/src/main/java/com/lancast/tv/ControlServer.java")
+    check("电视端分块 sendLogs", "boolean sendLogs(List<String> chunks)" in tcs
+          and '"cmd", "log_chunk"' in tcs and '"cmd", "log_end"' in tcs)
+    tsv = txt(tv + "/app/src/main/java/com/lancast/tv/CastService.java")
+    check("电视端 get_logs 分支", '"get_logs"' in tsv and "pushLogsToPhone" in tsv)
+    tma = txt(tv + "/app/src/main/java/com/lancast/tv/MainActivity.java")
+    check("电视端一键回传入口", "oneKeyLogs" in tma and "lastInfoMs" in tma)
+    for r in (ph, tv):
+        found = glob.glob(r + "/app/src/main/java/**/Protocol.java", recursive=True)
+        check("协议 v3 " + os.path.basename(r),
+              any("VERSION      = 3" in txt(f) for f in found))
+    # 日志组件被真正调用，不是孤文件
+    n_phone = sum(txt(ph + "/app/src/main/java/com/lancast/phone/" + f).count("RuntimeLog.")
+                  for f in os.listdir(ph + "/app/src/main/java/com/lancast/phone")
+                  if f.endswith(".java") and f != "RuntimeLog.java")
+    n_tv = sum(txt(tv + "/app/src/main/java/com/lancast/tv/" + f).count("RuntimeLog.")
+               for f in os.listdir(tv + "/app/src/main/java/com/lancast/tv")
+               if f.endswith(".java") and f != "RuntimeLog.java")
+    check("日志埋点覆盖两端（手机>=25 / 电视>=15）", n_phone >= 25 and n_tv >= 15,
+          "手机 %d 处 / 电视 %d 处" % (n_phone, n_tv))
+
+
 def harness_gate():
     r = subprocess.run([sys.executable, os.path.join(PHONE, "tests", "chain_sim.py")],
                        capture_output=True, text=True)
@@ -222,6 +274,7 @@ def main():
     id_gate()
     undeclared_gate()
     lint_equivalent_gate()
+    feature_gate()
     harness_gate()
     print("\nW1 验证前移(本地门槛) / W2 一次推送一个完整变更 / W3 门槛清单化 /")
     print("W4 边界用例 / W5 状态可回读 / W6 先确认再动手 / W7 小动作 / W8 失败先查测试台")
