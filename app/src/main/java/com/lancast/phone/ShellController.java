@@ -1,5 +1,6 @@
 package com.lancast.phone;
 
+import android.annotation.SuppressLint;
 import android.os.SystemClock;
 import android.view.Display;
 import android.view.KeyEvent;
@@ -20,6 +21,11 @@ import java.lang.reflect.Method;
 public final class ShellController {
     private ShellController() {}
 
+    // 本类由 Shizuku UserService 在 shell(UID 2000) 的 app_process 进程加载，
+    // 隐藏 API 限制按调用者进程判定，不受本 APK 的 targetSdk 35 约束（同 scrcpy server）。
+    // lintVitalRelease 是静态扫描，看不到运行进程，故显式抑制并留理由；
+    // tests/gate.py 会校验此处抑制是否存在（W10）。
+    @SuppressLint("BlockedPrivateApi")
     public static int injectKey(int displayId, int action, int keycode) {
         try {
             KeyEvent ev = new KeyEvent(action, keycode);
@@ -50,6 +56,7 @@ public final class ShellController {
      * 老 ROM 没有 MotionEvent.setDisplayId 时返回 -2，让上层退回 `input -d N tap`（约 91ms，
      * 比 Binder 注入慢两个数量级，仅作兜底；scrcpy 工作原理里实测过这个差值）。
      */
+    @SuppressLint("BlockedPrivateApi")
     public static int injectTouch(int displayId, int action, int x, int y) {
         try {
             long now = SystemClock.uptimeMillis();

@@ -81,6 +81,8 @@ Shizuku 官方介绍里明确写过传统做法的缺点："其中每个『执�
 - 控制消息补齐 `TYPE_INJECT_TOUCH` / `TYPE_INJECT_KEYCODE` 的解码与定长字段往返校验（31 字节 / 13 字节，对齐 `control_msg.c`）
 - 只对「后台虚拟屏」方式生效；单应用共享方式被系统框锁定，明确提示"请直接在手机上操作该应用"
 
+**lint 与隐藏 API**：`ShellController` 由 Shizuku UserService 在 shell(UID 2000) 的 `app_process` 进程加载，隐藏 API 限制按调用者进程判定，不受 APK 的 `targetSdk 35` 约束（与 scrcpy server 同理）。但 `lintVitalRelease` 是静态扫描、看不到运行进程，会把 `setDisplayId` 反射判成 `BlockedPrivateApi` fatal，因此方法上显式 `@SuppressLint` 并写明理由；`tests/gate.py` 会校验抑制是否存在，且已反向验证能拦住漏标。
+
 **构建容错**：GitHub 共享 runner 常被 Maven Central `429 Too Many Requests` 限流，而 `jsr305-3.0.2.pom` 是 Shizuku/androidx 传递进来的编译期注解库、运行时用不到。1.6 在 `app/build.gradle` 用 `configurations.configureEach { exclude ... }` 直接不解析它，并在 `gradle.properties` 设 Gradle 内部退避（10 次、初始 500ms）；workflow 只在日志命中限流特征时条件重试并退避，真实编译错误立即失败、不重试。环境抖动不再伪装成代码错误，也不需要重推代码。
 
 ## 链路模仿测试

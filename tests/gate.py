@@ -189,6 +189,23 @@ def undeclared_gate():
     check("疑似未声明局部变量（粗检）", not suspicious, str(sorted(set(suspicious))))
 
 
+def lint_equivalent_gate():
+    """W10：本地门槛要覆盖 CI 的 lintVitalRelease 静态检查，不能等 CI 才报。
+
+    隐藏 API 反射（如 KeyEvent/MotionEvent.setDisplayId）在 targetSdk 35 会被
+    BlockedPrivateApi 拦成 fatal；允许的前提是方法上有 @SuppressLint 且写明理由
+    （代码实际运行在 shell uid 的 app_process 进程，同 scrcpy server）。
+    """
+    bad = []
+    for f in java_files():
+        s = open(f, encoding="utf-8").read()
+        for m in re.finditer(r'getDeclaredMethod\("(setDisplayId|[A-Za-z]*[Pp]rivate[A-Za-z]*)"', s):
+            ctx = s[max(0, m.start() - 900):m.start()]
+            if '@SuppressLint("BlockedPrivateApi")' not in ctx:
+                bad.append((os.path.basename(f), m.group(1)))
+    check("隐藏 API 反射已标注 lint 抑制（等价 lintVitalRelease）", not bad, str(bad))
+
+
 def harness_gate():
     r = subprocess.run([sys.executable, os.path.join(PHONE, "tests", "chain_sim.py")],
                        capture_output=True, text=True)
@@ -204,6 +221,7 @@ def main():
     syntax_gate()
     id_gate()
     undeclared_gate()
+    lint_equivalent_gate()
     harness_gate()
     print("\nW1 验证前移(本地门槛) / W2 一次推送一个完整变更 / W3 门槛清单化 /")
     print("W4 边界用例 / W5 状态可回读 / W6 先确认再动手 / W7 小动作 / W8 失败先查测试台")
