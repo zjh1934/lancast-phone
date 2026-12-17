@@ -115,6 +115,14 @@ public final class Privilege {
         catch (Throwable t) { Log.w(TAG, "shell 建屏失败", t); return -1; }
     }
 
+    /** 常驻 Binder 注入（不新建进程）；-1 通道不可用，-2 该 ROM 不支持定向事件。 */
+    public static int injectInput(int displayId, int action, int keycode) {
+        IUserService r = get(3000);
+        if (r == null) return -1;
+        try { return r.injectInput(displayId, action, keycode); }
+        catch (Throwable t) { return -1; }
+    }
+
     public static void releaseVirtualDisplay() {
         IUserService r = remote;
         if (r != null) try { r.releaseVirtualDisplay(); } catch (Throwable ignored) {}

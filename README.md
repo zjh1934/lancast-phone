@@ -54,6 +54,23 @@
 
 首页 hero 卡里有「链路：」一行，逐步显示：控制通道已连接 → 电视已就绪 → H.264 编码器已启动 → 共享屏已建立 / 可信后台屏落点校验通过；失败时显示确切原因。状态落盘保存，**切到别的 App 再回来也能看到卡在哪一步**。应用列表点选后有高亮选中态，不再"点了没反应"。
 
+## 1.5：不自己造轮子，改用 scrcpy 的实现骨架
+
+对照成熟实现重新看了一遍，1.4 之前的管线是我手搓的，确实笨：
+
+| 维度 | 1.4 及之前 | 1.5（对齐 scrcpy / Shizuku 官方做法） |
+|---|---|---|
+| 控制通道 | 一行一个 JSON，纯文本 | 协商后走 `ControlMessage`：类型字节 + 大端定长字段 + 长度前缀；首字节 `0x7B` 判别旧 JSON 行，v1/v2 双向兼容 |
+| 版本 | 没有协商 | `hello` 声明 `v=2`，电视回 `status` 带 `v`/`bin`，老电视自动回退 JSON |
+| 遥控注入 | 每次按键 `Runtime.exec("sh -c input -d N ...")`，一次按键一个新进程 + 解析文本 | 常驻 UserService 里按 scrcpy `Controller`→`Device` 骨架派发，反射 `InputManager.injectInputEvent` + `KeyEvent.setDisplayId` 直接注入，失败才回退命令行 |
+| 会话守护 | 断了就黑屏挂着 | 心跳帧 `T_HEARTBEAT`、电视端 `idleMs` watchdog、视频 socket 读超时、控制通道掉线自动重连（不打断画面） |
+| 连接 | 视频/控制混着管，无超时 | 三通道各自独立（控制 / 视频 / 音频），`setSoTimeout(15000)`，掉线明确失败 |
+| 解码缓冲 | 拿不到输入缓冲就丢帧 | 有限重试 12 次 × 20ms 再丢，并记录日志 |
+| 捕获区域 | 不管 | `onCapturedContentResize` / `onCapturedContentVisibilityChanged`（Android 14+）同步尺寸并请求关键帧 |
+| 验证 | 靠用户真机踩 | `tests/gate.py`（语法/AST、字符字面量、R.id、未声明局部变量）+ `chain_sim.py`（真实 TCP 收发、12 个场景、5 类边界）推送前本地跑 |
+
+Shizuku 官方介绍里明确写过传统做法的缺点："其中每个『执行』都意味着新进程建立……极慢；需要处理文本来获取结果；功能受制于可用的指令"。1.4 的遥控正是那条最慢的路。scrcpy 的 `DesktopConnection` / `ControlMessageReader` / `Controller` / `Device` 则给出一套现成的分层：连接层、消息编解码层、派发层、系统 API 桥接层。1.5 照这个分层重排，没有引入 scrcpy 二进制（它的内部协议官方声明随时可变、要求版本严格匹配），只取骨架。
+
 ## 链路模仿测试
 
 `tests/chain_sim.py` 用纯标准库复刻两端的 `ControlServer`/`VideoServer`、`Protocol` 分帧与 `CastService.runStart()` 分支，实际起本地 TCP 收发 JSON 与视频帧，覆盖：旧默认路径的断点复现、Shizuku FakeContext 缺失、电视 Surface 未就绪、以及 1.4 三条链路的端到端帧到达。**CI 编译前必跑，不通过不发版**。

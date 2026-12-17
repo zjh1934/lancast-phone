@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""推送前本地门槛（W1–W8 的可执行清单）。
+
+学 scrcpy 生态的做法：编译门槛在实现之后、推送之前，且在本地。
+  1. 用 javalang 对两端全部 .java 做语法/AST 解析（等价于 stub 编译前的语法门槛）
+  2. 静态检查：字符字面量、注释/括号平衡、R.id 引用完整性、疑似未声明局部变量
+  3. 跑 tests/chain_sim.py 端到端链路 harness
+  4. 打印 W1–W8 对照清单
+
+用法：python3 tests/gate.py  （退出码 0 = 可推）
+"""
+import glob
+import os
+import re
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TV = os.path.join(os.path.dirname(ROOT), "lancast-tv")
+PHONE = ROOT
+FAIL = []
+
+
+def check(name, ok, detail=""):
+    print(("  OK   " if ok else "  FAIL ") + name + ("  | " + detail if detail else ""))
+    if not ok:
+        FAIL.append(name)
+
+
+def java_files():
+    return sorted(glob.glob(PHONE + "/app/src/main/java/**/*.java", recursive=True)) + \
+           sorted(glob.glob(TV + "/app/src/main/java/**/*.java", recursive=True))
+
+
+def strip_comments_and_strings(s):
+    """W8：静态检查先剔除注释与字符串字面量，否则 JSON 字面量里的 { 与 ' 会造成假阳性。"""
+    out = list(s)
+    i, n = 0, len(s)
+    while i < n:
+        if s[i:i + 2] == "//":
+            while i < n and s[i] != "\n":
+                out[i] = " "
+                i += 1
+        elif s[i:i + 2] == "/*":
+            while i < n and s[i:i + 2] != "*/":
+                out[i] = " "
+                i += 1
+            if i < n:
+                out[i] = out[i + 1] = " "
+                i += 2
+        elif s[i] == '"':
+            q = '"'
+            out[i] = " "
+            i += 1
+            while i < n:
+                if s[i] == "\\":
+                    out[i] = " "
+                    if i + 1 < n:
+                        out[i + 1] = " "
+                    i += 2
+                    continue
+                if s[i] == q:
+                    out[i] = " "
+                    i += 1
+                    break
+                if s[i] == "\n":  # 真正的字符字面量跨行：保留换行供后续检测
+                    i += 1
+                    break
+                out[i] = " "
+                i += 1
+        else:
+            i += 1
+    return "".join(out)
+
+
+def syntax_gate():
+    import javalang
+    files = java_files()
+    ok = True
+    for f in files:
+        s = open(f, encoding="utf-8").read()
+        try:
+            javalang.parse.parse(s)
+        except Exception as e:
+            print("  FAIL  语法 %s: %s" % (os.path.basename(f), e))
+            ok = False
+        clean = strip_comments_and_strings(s)
+        # 字符字面量跨行（CI 曾因 replace('\n',' ') 被脚本转义成真实换行而编译失败）
+        # 按字符字面量配对扫描：'\\n' 这种合法的转义不算跨行，只有未闭合的 ' 才算。
+        i = 0
+        while i < len(clean):
+            if clean[i] != "'":
+                i += 1
+                continue
+            j = i + 1
+            closed = False
+            while j < len(clean):
+                if clean[j] == "\\":
+                    j += 2
+                    continue
+                if clean[j] == "'":
+                    closed = True
+                    break
+                if clean[j] == "\n":
+                    break
+                j += 1
+            if not closed:
+                print("  FAIL  字符字面量跨行 %s @%d"
+                      % (os.path.basename(f), clean.count("\n", 0, i) + 1))
+                ok = False
+                break
+            i = j + 1
+        depth = 0
+        i = 0
+        s = clean
+        while i < len(s) - 1:
+            if s[i:i + 2] == "/*":
+                depth += 1
+                i += 2
+                continue
+            if s[i:i + 2] == "*/":
+                depth -= 1
+                i += 2
+                continue
+            i += 1
+        if depth != 0:
+            print("  FAIL  注释未闭合 %s" % os.path.basename(f))
+            ok = False
+        if s.count("{") != s.count("}"):
+            print("  FAIL  花括号不平衡 %s" % os.path.basename(f))
+            ok = False
+    check("Java 语法/AST 解析（%d 个文件）" % len(files), ok)
+    return ok
+
+
+def id_gate():
+    for repo in (PHONE, TV):
+        ids = set()
+        for f in glob.glob(repo + "/app/src/main/res/layout/*.xml") + \
+                 glob.glob(repo + "/app/src/main/res/values/*.xml"):
+            ids |= set(re.findall(r"@\+id/(\w+)", open(f, encoding="utf-8").read()))
+        java = "".join(open(f, encoding="utf-8").read() for f in
+                       glob.glob(repo + "/app/src/main/java/**/*.java", recursive=True))
+        refs = set(re.findall(r"R\.id\.(\w+)", java))
+        check("R.id 引用完整性 " + os.path.basename(repo), not (refs - ids),
+              "缺失=%s 未用=%s" % (sorted(refs - ids), sorted(ids - refs)))
+
+
+def undeclared_gate():
+    """粗检方法内 `dm.widthPixels` 这类重构后残留的未声明局部 qualifier。"""
+    import javalang
+    suspicious = []
+    for f in java_files():
+        try:
+            tree = javalang.parse.parse(open(f, encoding="utf-8").read())
+        except Exception:
+            continue
+        _, fields = None, set()
+        for _, node in tree.filter(javalang.tree.FieldDeclaration):
+            for d in node.declarators:
+                fields.add(d.name)
+        for _, m in tree.filter(javalang.tree.MethodDeclaration):
+            declared = set(fields)
+            for p in m.parameters:
+                declared.add(p.name)
+            for _, v in m.filter(javalang.tree.VariableDeclaration):
+                for d in getattr(v, "declarators", []):
+                    declared.add(d.name)
+            for _, lam in m.filter(javalang.tree.LambdaExpression):
+                for p in getattr(lam, "parameters", []):
+                    if isinstance(p, str):
+                        declared.add(p)
+                    else:
+                        declared.add(getattr(p, "name", ""))
+            for _, ref in m.filter(javalang.tree.MemberReference):
+                q = getattr(ref, "qualifier", "")
+                if isinstance(q, str) and q and re.fullmatch(r"[a-z][A-Za-z0-9]{0,12}", q):
+                    if q not in declared and q not in ("this", "super", "System", "Math",
+                                                       "Build", "Log", "Config", "Protocol",
+                                                       "ControlMessage", "ShellDisplay",
+                                                       "ShellController", "Privilege",
+                                                       "TvUi", "CastService", "Decoder",
+                                                       "StandardCharsets", "Thread", "String",
+                                                       "Integer", "Boolean", "Byte", "Long",
+                                                       "Looper", "Handler", "Base64",
+                                                       "a", "b", "c", "d", "e", "f", "i",
+                                                       "j", "k", "n", "p", "r", "s", "t", "v"):
+                        suspicious.append((os.path.basename(f), q))
+    check("疑似未声明局部变量（粗检）", not suspicious, str(sorted(set(suspicious))))
+
+
+def harness_gate():
+    r = subprocess.run([sys.executable, os.path.join(PHONE, "tests", "chain_sim.py")],
+                       capture_output=True, text=True)
+    tail = "\n".join(r.stdout.splitlines()[-8:])
+    print(tail)
+    check("端到端链路 harness", r.returncode == 0)
+
+
+def main():
+    print("=" * 72)
+    print("推送前本地门槛 · W1–W8 对照")
+    print("=" * 72)
+    syntax_gate()
+    id_gate()
+    undeclared_gate()
+    harness_gate()
+    print("\nW1 验证前移(本地门槛) / W2 一次推送一个完整变更 / W3 门槛清单化 /")
+    print("W4 边界用例 / W5 状态可回读 / W6 先确认再动手 / W7 小动作 / W8 失败先查测试台")
+    print("=" * 72)
+    if FAIL:
+        print("未通过：", FAIL)
+        return 1
+    print("全部通过，可推。")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

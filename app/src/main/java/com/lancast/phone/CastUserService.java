@@ -31,6 +31,19 @@ public class CastUserService extends IUserService.Stub {
 
     @Override public void releaseVirtualDisplay() { ShellDisplay.release(); }
 
+    @Override public int injectInput(int displayId, int action, int keycode) {
+        return ShellController.injectKey(displayId, action, keycode);
+    }
+
+    @Override public int startApp(int displayId, String component) {
+        String out = exec(ShellController.startAppCommand(displayId, component));
+        if (out == null) return -1;
+        int k = out.indexOf("__EXIT__");
+        if (k < 0) return -1;
+        try { return Integer.parseInt(out.substring(k + 8, out.indexOf('\n', k)).trim()); }
+        catch (Exception e) { return -1; }
+    }
+
     @Override public String exec(String command) {
         // 不新增 AIDL 方法：用一条保留命令把 shell 侧建屏诊断回传给主进程
         if ("__lancast_diag__".equals(command)) {

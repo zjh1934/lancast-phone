@@ -26,9 +26,10 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: 投屏链路模仿测试（无设备也能跑）
+      - name: 推送前本地门槛（CI 复跑，结论以本地为准）
         run: |
-          python3 tests/chain_sim.py
+          pip install -q javalang
+          python3 tests/gate.py
 
       - name: 编译 Release
         run: |

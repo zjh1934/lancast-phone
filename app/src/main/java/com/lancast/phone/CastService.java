@@ -165,7 +165,29 @@ public class CastService extends Service {
                 injectKey(j.optInt("key", 0));
             }
         }
-        @Override public void onGone() {}
+        @Override public void onGone() {
+            // scrcpy 的连接管理：控制通道断开不等于投屏结束，视频/编码链路还在。
+            // 只在仍在投屏时自动重连，不重建视频通道，避免把电视画面打断。
+            if (!casting || control == null) return;
+            new Thread(() -> {
+                for (int i = 0; i < 5 && casting; i++) {
+                    try { Thread.sleep(1500); } catch (InterruptedException e) { break; }
+                    ControlClient c = control;
+                    if (c == null) break;
+                    if (c.isConnected()) return;
+                    if (c.connect(host, controlCb)) {
+                        c.setBinary(Protocol.VERSION >= 2);
+                        try {
+                            c.send(new JSONObject().put("cmd", "hello").put("code", code)
+                                    .put("v", Protocol.VERSION));
+                        } catch (Exception ignored) {}
+                        report("控制通道已重连");
+                        return;
+                    }
+                }
+                if (casting) main.post(() -> fail("控制通道断开且重连失败"));
+            }, "lancast-reconnect").start();
+        }
     };
 
     private void runStart() {
@@ -179,6 +201,10 @@ public class CastService extends Service {
             if (r == null || "error".equals(r.optString("cmd")))
                 throw new Exception(r == null ? "电视无响应" : r.optString("msg", "配对码不正确"));
             tvName = r.optString("tv", host);
+            // 版本协商：电视回 v=2/bin=true 才把后续命令切成 scrcpy 风格二进制控制消息
+            boolean bin = r.optInt("v", 1) >= Protocol.VERSION && r.optBoolean("bin", false);
+            control.setBinary(bin);
+            report(bin ? "控制协议 v2（二进制控制消息）" : "控制协议 v1（JSON 兼容）");
 
             control.send(new JSONObject().put("cmd", "start")
                     .put("w", w).put("h", h).put("fps", fps)
@@ -212,6 +238,21 @@ public class CastService extends Service {
                     @Override public void onStop() {
                         main.post(() -> fail("共享已被系统停止（可从快捷设置撤销）"));
                     }
+                    // Android 14(API 34) 应用屏幕共享回调：捕获区域变化 / 被别的应用完全遮住时
+                    // 系统允许宿主在输出 Surface 上调整或隐藏内容，别继续发无效帧。
+                    @Override public void onCapturedContentResize(int width, int height) {
+                        main.post(() -> {
+                            w = width; h = height;
+                            if (encoder != null) encoder.requestSync();
+                            broadcast("正在投屏", "共享区域变为 " + width + "×" + height);
+                        });
+                    }
+                    @Override public void onCapturedContentVisibilityChanged(boolean visible) {
+                        if (!visible && videoOut != null) {
+                            try { Protocol.writeFrame(videoOut, Protocol.T_HEARTBEAT, new byte[0], 0, 0); }
+                            catch (IOException ignored) {}
+                        }
+                    }
                 };
                 projection.registerCallback(projectionCb, new Handler(Looper.getMainLooper()));
                 // 用户在系统框选「共享某个应用」时，这里只捕获那个应用窗口：
@@ -240,6 +281,7 @@ public class CastService extends Service {
             }
 
             casting = true;
+            startWatchdog();
             Config.pushRecent(this, pkg, label, component);
             Config.saveTv(this, tvName, host, code);
             updateNotification();
@@ -265,6 +307,12 @@ public class CastService extends Service {
         final int displayId = vscreen.id();
         if (displayId < 0) return;
         new Thread(() -> {
+            // 优先常驻 Binder 注入（scrcpy Device.java 的做法，不每条按键新建进程）
+            int down = Privilege.injectInput(displayId, KeyEvent.ACTION_DOWN, key);
+            if (down == 0) {
+                int up = Privilege.injectInput(displayId, KeyEvent.ACTION_UP, key);
+                if (up == 0) return;
+            }
             String out = Privilege.exec("input -d " + displayId + " keyevent " + key);
             boolean ok = out != null && exitCode(out) == 0;
             if (ok) {
@@ -424,6 +472,7 @@ public class CastService extends Service {
     }
 
     private void clean(boolean tellTv) {
+        watchdogOn = false;
         if (encoder != null) encoder.stop();
         try { if (mirror != null) mirror.release(); } catch (Exception ignored) {}
         if (vscreen != null) vscreen.release();
@@ -443,6 +492,27 @@ public class CastService extends Service {
         if (starter != null) starter.interrupt();
     }
 
+    /** 对齐 scrcpy 的会话守护：空闲心跳保活 + 通道健康检查，断了明确失败而非黑屏挂着。 */
+    private volatile boolean watchdogOn;
+    private void startWatchdog() {
+        watchdogOn = true;
+        Thread t = new Thread(() -> {
+            while (watchdogOn && casting) {
+                try { Thread.sleep(5000); } catch (InterruptedException e) { break; }
+                if (!watchdogOn || !casting) break;
+                try {
+                    OutputStream o = videoOut;
+                    if (o == null) { main.post(() -> fail("视频通道已断开")); break; }
+                    Protocol.writeFrame(o, Protocol.T_HEARTBEAT, new byte[0], 0, 0);
+                } catch (IOException e) { main.post(() -> fail("心跳发送失败，码流中断")); break; }
+                ControlClient c = control;
+                if (c != null && !c.isConnected()) controlCb.onGone();
+            }
+        }, "lancast-watchdog");
+        t.setDaemon(true);
+        t.start();
+    }
+
     /** 每一步都落盘：Activity 切走后 statusReceiver 已注销，回来仍能读到卡在哪一步。 */
     private void report(String step) {
         Config.setStep(this, step);
@@ -451,8 +521,7 @@ public class CastService extends Service {
 
     private static String shortDiag(String d) {
         if (d == null) return "Shizuku 通道未就绪";
-        String s = d.replace("__EXIT__", "").replace('
-', ' ').trim();
+        String s = d.replace("__EXIT__", "").replace('\n', ' ').trim();
         return s.length() > 160 ? s.substring(0, 160) : s;
     }
 

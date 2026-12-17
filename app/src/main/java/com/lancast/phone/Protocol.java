@@ -14,7 +14,7 @@ public final class Protocol {
     public static final String NSD_TYPE   = "_lancast._tcp.";
     public static final String SERVICE_NAME = "LanCast";
     public static final String MAGIC      = "LANCAST";
-    public static final int VERSION      = 1;
+    public static final int VERSION      = 2; // 1=纯 JSON 控制；2=二进制控制消息 + 心跳 + 版本协商
 
     public static final byte T_CONFIG       = 0; // H.264 SPS/PPS
     public static final byte T_FRAME        = 1;
@@ -22,6 +22,7 @@ public final class Protocol {
     public static final byte T_AUDIO_CONFIG = 3; // AAC csd-0
     public static final byte T_AUDIO_FRAME  = 4;
     public static final byte T_EOS          = 5;
+    public static final byte T_HEARTBEAT    = 6; // 空闲保活，电视端据此判 watchdog
 
     public static final int MAX_FRAME = 4 * 1024 * 1024;
 

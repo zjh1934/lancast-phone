@@ -38,6 +38,22 @@
 
 链路模仿测试 `tests/chain_sim.py` 复刻两端 `ControlServer`/`VideoServer`、`Protocol` 分帧与 `runStart` 分支，作为无真机环境下的回归验证。
 
+## 1.5 实现骨架对齐（不再只取表层 flag）
+
+| 来源 | 借鉴位置 | 用于本项目 |
+|---|---|---|
+| scrcpy `DesktopConnection.java` / `ControlChannel.java` | 视频、音频、控制三类独立 socket；控制 socket 全双工；`ControlMessageReader` + `DeviceMessageWriter` | 控制/视频/音频分层，各自超时与掉线处理 |
+| scrcpy `ControlMessage.java` / `ControlMessageReader.java` / `app/src/control_msg.c` | 一字节 type + 大端定长字段 + 字符串长度前缀；未知类型即协议错 | 两端 `ControlMessage.java` 的 `[u8 type][u16 len][payload]` 帧与定长字段编解码；`toJson()` 把二进制命令转成等价 JSON 派发 |
+| scrcpy `Controller.java` | 接收循环解出一条消息后按 type 派发到 `Device` 的具体方法 | 控制通道解码→`handle()` 派发；`ShellController` 作为 shell 侧派发层 |
+| scrcpy `Device.java` / `Controller.injectText()` | `InputManager.injectInputEvent()` 注入 KeyEvent/MotionEvent，注入前给事件设非主屏 displayId | `ShellController.injectKey()` 反射 `KeyEvent.setDisplayId` + `InputManager.injectInputEvent` |
+| scrcpy「面向开发者的文档」 | "客户端与服务端分别使用视频、音频与控制三类独立套接字通信"；"协议必须视为内部协议…客户端必须始终与匹配版本的服务端一起运行" | 不照抄 scrcpy 线协议，自定 `ControlMessage` 但做 `hello` 版本协商与 v1 回退 |
+| scrcpy `PositionMapper` / `PointersState` | 坐标映射、多点状态、拒绝过期尺寸的位置事件 | `injectTouch` 预留 x/y/w/h/pressure/buttons 字段（暂未接 UI） |
+| Shizuku 官方「简介」 | "每个执行都意味着新进程建立…极慢；需要处理文本来获取结果；功能受制于可用的指令" | 遥控从 `Runtime.exec` 命令行改为常驻 Binder 调用 |
+| Android Developers「分享应用界面」 | `onCapturedContentResize` / `onCapturedContentVisibilityChanged` | 捕获区域变化与可见性回调 |
+| Google Issue Tracker「Virtual display from shell broken in Android 15 QPR2 Beta 1」 | shell 权限回归 | `app` 方式失败读诊断并建议回退 `share` |
+
+`tests/gate.py` / `tests/chain_sim.py` 复刻两端连接层、消息编解码层与派发层，作为无真机环境下的回归门槛（对应「先建可编译替身、再写实现」「假服务端端到端 harness」的工作方式）。
+
 ## 许可证说明
 
 scrcpy 与 Mika 为 Apache-2.0，Shizuku-API 与 AndroidScreenCaster 为 MIT。本项目借鉴的是设计方案、常量取值与接口范式，实现代码为本项目重新编写；若后续直接引入其源码文件，将按 Apache-2.0 要求保留版权头与 NOTICE。
