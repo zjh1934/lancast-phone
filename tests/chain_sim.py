@@ -544,13 +544,17 @@ def skeleton_gate():
     """1.9：把真读到的 scrcpy 实现骨架与本项目落点逐条对照，不只读表层 flag。"""
     print("\n[检查] scrcpy 实现骨架对照（本地 _ref/scrcpy 真源码 + 产品代码）")
     import os
-    ws = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    here = os.path.dirname(os.path.abspath(__file__))
+    ws = os.path.dirname(os.path.dirname(here))
+    phone_root = os.path.dirname(here)          # lancast-phone 仓库根（本地/CI 都成立）
     ref = os.path.join(ws, "_ref/scrcpy")
     if not os.path.isdir(ref) or not glob.glob(ref + "/*.java"):
-        # CI 上无沙盒参考目录时，回落到随仓库提交的同一份真源码副本
-        ref = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ref/scrcpy")
-    ph = os.path.join(ws, "lancast-phone/app/src/main/java/com/lancast/phone")
+        # CI 是单仓库检出：回落到随仓库提交的同一份真源码副本
+        ref = os.path.join(here, "ref/scrcpy")
+    ph = os.path.join(phone_root, "app/src/main/java/com/lancast/phone")
     tv = os.path.join(ws, "lancast-tv/app/src/main/java/com/lancast/tv")
+    if not os.path.isdir(tv):
+        tv = os.path.join(here, "ref/tv")       # 电视端源码快照，CI 与本地同一份事实
     def txt(p): return open(p, encoding="utf-8").read() if os.path.exists(p) else ""
     ref_all = "".join(txt(os.path.join(ref, f)) for f in os.listdir(ref) if f.endswith(".java")) \
         if os.path.isdir(ref) else ""
