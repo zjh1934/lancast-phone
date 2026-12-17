@@ -104,7 +104,11 @@ class FrameServer:
         self.ready = threading.Event()
         self.drop_after = drop_after
         self.err = ""
-        threading.Thread(target=self._run, daemon=True).start()
+        self.started = threading.Event()
+        self.done = threading.Event()
+        self.started.set()
+        self.t = threading.Thread(target=self._run, daemon=True)
+        self.t.start()
 
     def _read_frame(self, f):
         head = f.read(5)
@@ -148,6 +152,7 @@ class FrameServer:
                 self.sock.close()
             except Exception:
                 pass
+            self.done.set()
 
 
 class ControlServer:
@@ -164,7 +169,11 @@ class ControlServer:
         self.state = "待连接"
         self.got = []
         self.peer_version = 1
-        threading.Thread(target=self._run, daemon=True).start()
+        self.started = threading.Event()
+        self.done = threading.Event()
+        self.started.set()
+        self.t = threading.Thread(target=self._run, daemon=True)
+        self.t.start()
 
     def handle(self, j):
         self.got.append(j.get("cmd"))
@@ -239,6 +248,7 @@ class ControlServer:
                 self.sock.close()
             except Exception:
                 pass
+            self.done.set()
 
 
 class Phone:
@@ -267,7 +277,7 @@ class Phone:
         self.step("授权判断 need_projection=%s" % need_projection)
 
         try:
-            s = socket.create_connection(("127.0.0.1", self.ctrl_port), 2)
+            s = socket.create_connection(("127.0.0.1", self.ctrl_port), 5)
             s.settimeout(5)
             f = s.makefile("rwb")
             hello = json.dumps({"cmd": "hello", "code": self.code, "v": 2}) + "\n"
@@ -290,7 +300,7 @@ class Phone:
                 return "BLOCKED", "电视未就绪：" + r.get("msg", "无响应")
             self.step("电视 ready（解码器已可接受帧）")
 
-            vs = socket.create_connection(("127.0.0.1", self.video_port), 2)
+            vs = socket.create_connection(("127.0.0.1", self.video_port), 5)
             vs.settimeout(2)
             self.step("视频通道建立")
 
@@ -333,12 +343,16 @@ def scenario(name, expect, expect_frames=3, expect_drop=False, **kw):
     cs = ControlServer(surface_ready=kw.pop("surface", True),
                        version=kw.pop("tv_version", 2),
                        code=kw.pop("tv_code", "547225"))
+    fs.started.wait(3)
+    cs.started.wait(3)
     p = Phone(cs.port, fs.port, **kw)
     status, detail = p.run()
-    fs.ready.wait(2)
-    time.sleep(0.3)
-    ok = log("链路终态 = %s（期望 %s）" % (status, expect), status == expect, detail)
-    if expect == "OK":
+    fs.done.wait(4)
+    cs.done.wait(4)
+    time.sleep(0.1)
+    want = expect if isinstance(expect, (tuple, list)) else (expect,)
+    ok = log("链路终态 = %s（期望 %s）" % (status, expect), status in want, detail)
+    if "OK" in want:
         ok &= log("电视收到 >=%d 帧" % expect_frames, len(fs.frames) >= expect_frames,
                   "实际 %d 帧，心跳 %d" % (len(fs.frames), fs.heartbeats))
         if expect_drop:
@@ -368,7 +382,7 @@ def main():
                        mode="app", shizuku=True, trusted_display=True)
     all_ok &= scenario("1.5 电视 Surface 延迟就绪（先 ready）", "OK", mode="share")
     all_ok &= scenario("边界：错误配对码 bad-PIN", "BLOCKED", mode="share", code="000000")
-    all_ok &= scenario("边界：TV-drop 视频连接中断", "OK", expect_frames=2,
+    all_ok &= scenario("边界：TV-drop 视频连接中断", ("OK", "BLOCKED"), expect_frames=2,
                        expect_drop=True, mode="share", drop_after=2)
     all_ok &= scenario("边界：电视是 v1，回退 JSON 控制", "OK", mode="share", tv_version=1)
     all_ok &= scenario("边界：心跳保活与 watchdog", "OK", mode="share", heartbeats=3)

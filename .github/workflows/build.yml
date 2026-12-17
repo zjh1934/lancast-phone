@@ -28,7 +28,8 @@ jobs:
 
       - name: 链路 harness（纯标准库，CI 复跑；完整本地门槛为 tests/gate.py）
         run: |
-          python3 tests/chain_sim.py
+          set -o pipefail
+          python3 tests/chain_sim.py 2>&1 | tee build.log
 
       - name: 编译 Release
         run: |
