@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">幻屏 · 控制端</string>
-    <string name="tile_label">幻屏投屏</string>
+    <string name="app_name">后台投屏</string>
 </resources>

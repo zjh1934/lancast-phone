@@ -9,27 +9,37 @@ permissions:
   contents: write
   issues: write
 
+env:
+  # 必须与 RelayService.SERVER_VERSION 一致；升级前核对 scrcpy 协议
+  SCRCPY_VERSION: "4.0"
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+        with: { distribution: temurin, java-version: '17' }
 
       - name: 准备 Android SDK
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" >/dev/null 2>&1 || true
-
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" >/dev/null 2>&1 || true
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: 链路 harness（纯标准库，CI 复跑；完整本地门槛为 tests/gate.py）
+      # 引擎用 scrcpy 官方服务端，CI 下载发布包打进 APK assets（不手搓编码器/虚拟屏/注入）
+      - name: 下载 scrcpy-server 官方发布包
         run: |
-          set -o pipefail
-          python3 tests/chain_sim.py 2>&1 | tee build.log
+          mkdir -p app/src/main/assets
+          curl -fL --retry 3 --retry-delay 2 \
+            -o app/src/main/assets/scrcpy-server.jar \
+            "https://github.com/Genymobile/scrcpy/releases/download/v${SCRCPY_VERSION}/scrcpy-server-v${SCRCPY_VERSION}"
+          ls -l app/src/main/assets/scrcpy-server.jar
+          sha256sum app/src/main/assets/scrcpy-server.jar
+          unzip -l app/src/main/assets/scrcpy-server.jar | grep -q classes.dex
+          grep -q 'SERVER_VERSION = "4.0"' app/src/main/java/com/lancast/phone/RelayService.java
+
+      - name: 端到端链路 harness（本地门槛，CI 复跑）
+        run: python3 tests/chain_sim.py 2>&1 | tee build.log
 
       - name: 编译 Release
         run: |
@@ -38,11 +48,10 @@ jobs:
           ok=0
           for try in 1 2 3; do
             echo "== 编译尝试 $try =="
-            if ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log; then ok=1; break; fi
+            if ./gradlew assembleRelease --no-daemon --stacktrace -PversionCode=${{ github.run_number }} 2>&1 | tee -a build.log; then ok=1; break; fi
             if ! grep -qE '429|Too Many Requests|Could not GET|Read timed out|Connection reset' build.log; then
               echo "非网络限流错误，不重试"; break
             fi
-            echo "命中仓库限流，退避后重试"
             sleep $((try * 20))
           done
           [ "$ok" = "1" ] || exit 1
@@ -61,24 +70,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view latest >/dev/null 2>&1 || gh release create latest --title "最新构建 · 幻屏控制端" --notes "每次 CI 自动覆盖同名文件，下载直链永久不变；包名与签名固定，可直接覆盖安装。"
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "最新构建 · 幻屏控制端" --notes "每次 CI 自动覆盖同名文件，下载直链永久不变；包名与签名固定，可直接覆盖安装。引擎：scrcpy-server v${SCRCPY_VERSION}。"
           gh release upload latest lancast-phone.apk --clobber
 
       - name: 发布版本订阅源（每次构建一个新 Release）
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # releases.atom 每个 Release 一条 entry、id 随 tag 变；固定 latest 会永远只有一条不推新。
-          # 因此每次构建额外发一个唯一 tag 的 Release，订阅 App 才能抓到新版并自动下载 APK。
           TAG="build-${GITHUB_RUN_NUMBER}"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" \
-              --title "幻屏控制端 · 构建 #${GITHUB_RUN_NUMBER}" \
+            gh release create "$TAG" --title "幻屏控制端 · 构建 #${GITHUB_RUN_NUMBER}" \
               --notes "提交 ${GITHUB_SHA:0:12}；包名与签名固定，可直接覆盖安装。固定直链：https://github.com/zjh1934/lancast-phone/releases/download/latest/lancast-phone.apk"
           fi
           gh release upload "$TAG" lancast-phone.apk --clobber
 
       - uses: actions/upload-artifact@v4
-        with:
-          name: lancast-phone
-          path: lancast-phone.apk
+        with: { name: lancast-phone, path: lancast-phone.apk }

@@ -1,17 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- targetSdk 35 起系统强制 edge-to-edge；主动声明透明系统栏与挖孔模式，
-         不靠 fitsSystemWindows 把整页挤进去（那样根背景画不进系统栏区）。 -->
     <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/surface</item>
-        <item name="android:colorAccent">@color/primary</item>
-        <item name="android:textColorPrimary">@color/on_surface</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:statusBarColor">@android:color/transparent</item>
-        <item name="android:navigationBarColor">@android:color/transparent</item>
-        <!-- 关键 UI 用 displayCutout insets 内缩；背景可延伸到挖孔区 -->
-        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
-        <!-- 不让系统给手势条/三键导航加半透明对比 scrim，改由 insets 自己避让 -->
-        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">#0B1030</item>
+        <item name="android:navigationBarColor">#0B1030</item>
     </style>
 </resources>

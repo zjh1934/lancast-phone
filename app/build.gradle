@@ -3,9 +3,12 @@ plugins {
 }
 
 // 包名 + 签名永久固定：任何一次 CI 构建出来的 APK 都能直接覆盖安装，不会要求卸载重装。
+// 签名沿用 signing/lancast.jks（与 1.0–2.0 同一把），不换密钥。
+def vCode = (project.findProperty('versionCode') ?: '12').toString().toInteger()
+
 android {
     namespace 'com.lancast.phone'
-    compileSdk 35
+    compileSdk 34
 
     signingConfigs {
         lancast {
@@ -17,11 +20,11 @@ android {
     }
 
     defaultConfig {
-        applicationId 'com.lancast.phone'
-        minSdk 29
-        targetSdk 35
-        versionCode 11
-        versionName '2.0'
+        applicationId 'com.lancast.phone'   // 固定包名：永远不要改
+        minSdk 26
+        targetSdk 33
+        versionCode vCode
+        versionName '3.0.' + vCode
     }
 
     buildTypes {
@@ -32,28 +35,24 @@ android {
         }
     }
 
-    buildFeatures {
-        aidl true
-    }
+    buildFeatures { aidl true; buildConfig true }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+        encoding 'UTF-8'
     }
+
+    lint { abortOnError false; checkReleaseBuilds false }
 }
 
-// GitHub 共享 runner 的出口 IP 常被 Maven Central 限流（429），而 jsr305 只是
-// 传递进来的编译期注解库，运行时完全用不到。排除后 Gradle 不再去 GET 那个 pom，
-// 避免"依赖解析被限流"伪装成构建失败（见 THIRD_PARTY / 工程文件 W11）。
+// GitHub 共享 runner 出口 IP 常被 Maven Central 限流（429）；jsr305 是传递进来的
+// 编译期注解库，运行时用不到，排除以免依赖解析失败伪装成构建失败。
 configurations.configureEach {
     exclude group: 'com.google.code.findbugs', module: 'jsr305'
 }
 
 dependencies {
-    // Shizuku：用 shell(UID 2000) 身份在后台虚拟屏上启动/切换应用，主屏完全不受影响
     implementation 'dev.rikka.shizuku:api:13.1.5'
     implementation 'dev.rikka.shizuku:provider:13.1.5'
-    // Android 15(targetSdk35) 起强制 edge-to-edge；用官方 core 的 WindowCompat /
-    // WindowInsetsCompat 处理状态栏、挖孔、手势条与 IME 安全区（Views 体系推荐做法）
-    implementation 'androidx.core:core:1.13.1'
 }

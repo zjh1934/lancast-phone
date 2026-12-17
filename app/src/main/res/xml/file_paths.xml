@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- 只暴露自建日志目录，不暴露整个 filesDir -->
-    <files-path name="logs" path="logs/" />
-</paths>

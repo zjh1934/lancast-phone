@@ -1,8 +1,11 @@
-*.iml
 .gradle/
-local.properties
-.idea/
 build/
+local.properties
+*.iml
+.idea/
 captures/
-.externalNativeBuild
+.externalNativeBuild/
 .cxx/
+dist/
+# scrcpy-server 由 CI 下载，不提交
+app/src/main/assets/scrcpy-server.jar

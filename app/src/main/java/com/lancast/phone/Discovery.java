@@ -1,123 +1,107 @@
 package com.lancast.phone;
 
 import android.content.Context;
-import android.net.nsd.NsdManager;
-import android.net.nsd.NsdServiceInfo;
+import android.net.DhcpInfo;
 import android.net.wifi.WifiManager;
-import android.util.Log;
 
+import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
+import java.net.InetAddress;
+import java.net.SocketTimeoutException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
-/** 手机端被动发现：UDP 广播监听 + NSD/mDNS 双保险，自动带出电视名、IP、配对码 */
-public class Discovery {
-    private static final String TAG = "LanCast/Find";
-    public interface Callback { void onTv(String name, String ip, String code); }
-
-    private final Context ctx;
-    private final Callback cb;
-    private volatile boolean on;
-    private DatagramSocket sock;
-    private Thread rx;
-    private WifiManager.MulticastLock lock;
-    private NsdManager nsd;
-    private NsdManager.DiscoveryListener disc;
-
-    public Discovery(Context c, Callback cb) {
-        ctx = c.getApplicationContext();
-        this.cb = cb;
+/** 用 UDP 广播在局域网里发现电视端。 */
+final class Discovery {
+    private Discovery() {
     }
 
-    public void start() {
-        if (on) return;
-        on = true;
-        try {
-            WifiManager w = (WifiManager) ctx.getSystemService(Context.WIFI_SERVICE);
-            if (w != null) {
-                lock = w.createMulticastLock("lancast");
-                lock.setReferenceCounted(true);
-                lock.acquire();
+    static final class Tv {
+        String host;
+        String name;
+        int port = Proto.TV_PORT;
+    }
+
+    interface Callback {
+        void onResult(List<Tv> list);
+    }
+
+    static void scan(final Context c, final Callback cb) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                cb.onResult(doScan(c.getApplicationContext()));
             }
-        } catch (Throwable ignored) {}
-        try {
-            sock = new DatagramSocket(null);
-            sock.setReuseAddress(true);
-            sock.bind(new InetSocketAddress(Protocol.DISCOVERY_PORT));
-            sock.setSoTimeout(1500);
-        } catch (Exception e) { sock = null; }
-
-        rx = new Thread(() -> {
-            byte[] buf = new byte[1024];
-            while (on) {
-                try {
-                    if (sock == null) { Thread.sleep(1200); continue; }
-                    DatagramPacket p = new DatagramPacket(buf, buf.length);
-                    sock.receive(p);
-                    String s = new String(p.getData(), 0, p.getLength(), StandardCharsets.UTF_8);
-                    String[] a = Protocol.parseAnnounce(s);
-                    if (a != null) {
-                        String ip = a[3];
-                        if ("0.0.0.0".equals(ip)) ip = p.getAddress().getHostAddress();
-                        RuntimeLog.d("DISCOVER", "UDP 发现电视 " + a[2] + " @ " + ip
-                                + " code=" + RuntimeLog.redact(a[4]));
-                        cb.onTv(a[2], ip, a[4]);
-                    }
-                } catch (java.net.SocketTimeoutException ignored) {
-                } catch (Exception e) { if (on) try { Thread.sleep(400); } catch (Exception ignored) {} }
-            }
-        }, "lancast-discover");
-        rx.setDaemon(true);
-        rx.start();
-        startNsd();
+        }, "tv-discovery").start();
     }
 
-    private void startNsd() {
+    private static List<Tv> doScan(Context c) {
+        Map<String, Tv> found = new LinkedHashMap<String, Tv>();
+        DatagramSocket ds = null;
         try {
-            nsd = (NsdManager) ctx.getSystemService(Context.NSD_SERVICE);
-            if (nsd == null) return;
-            disc = new NsdManager.DiscoveryListener() {
-                public void onDiscoveryStarted(String t) {}
-                public void onServiceFound(NsdServiceInfo i) { resolve(i); }
-                public void onServiceLost(NsdServiceInfo i) {}
-                public void onDiscoveryStopped(String t) {}
-                public void onStartDiscoveryFailed(String t, int c) {}
-                public void onStopDiscoveryFailed(String t, int c) {}
-                public void onDiscoveryFailed(String t, int c) {}
-            };
-            nsd.discoverServices(Protocol.NSD_TYPE, NsdManager.PROTOCOL_DNS_SD, disc);
-        } catch (Throwable t) { Log.w(TAG, "NSD 不可用", t); }
-    }
-
-    private void resolve(NsdServiceInfo i) {
-        try {
-            nsd.resolveService(i, new NsdManager.ResolveListener() {
-                public void onResolveFailed(NsdServiceInfo info, int code) {}
-                public void onServiceResolved(NsdServiceInfo info) {
-                    String name = info.getServiceName();
-                    String code = "";
-                    int k = name.lastIndexOf('-');
-                    if (k >= 0) {
-                        code = name.substring(k + 1);
-                        name = name.substring(0, k);
+            ds = new DatagramSocket();
+            ds.setBroadcast(true);
+            ds.setSoTimeout(300);
+            byte[] req = Proto.DISCOVER_REQ.getBytes("UTF-8");
+            List<InetAddress> targets = broadcastTargets(c);
+            long end = System.currentTimeMillis() + 2000;
+            long nextSend = 0;
+            byte[] buf = new byte[512];
+            while (System.currentTimeMillis() < end) {
+                long now = System.currentTimeMillis();
+                if (now >= nextSend) {
+                    for (InetAddress a : targets) {
+                        try {
+                            ds.send(new DatagramPacket(req, req.length, a, Proto.DISCOVERY_PORT));
+                        } catch (IOException ignored) {
+                        }
                     }
-                    if (info.getHost() != null) {
-                        RuntimeLog.d("DISCOVER", "NSD 发现电视 " + name + " @ "
-                                + info.getHost().getHostAddress());
-                        cb.onTv(name, info.getHost().getHostAddress(), code);
-                    }
+                    nextSend = now + 500;
                 }
-            });
-        } catch (Throwable ignored) {}
+                try {
+                    DatagramPacket p = new DatagramPacket(buf, buf.length);
+                    ds.receive(p);
+                    String s = new String(p.getData(), 0, p.getLength(), "UTF-8");
+                    String[] parts = s.split("\\|");
+                    if (parts.length >= 3 && Proto.DISCOVER_RESP.equals(parts[0])) {
+                        Tv t = new Tv();
+                        t.host = p.getAddress().getHostAddress();
+                        t.name = parts[1];
+                        t.port = Integer.parseInt(parts[2].trim());
+                        found.put(t.host, t);
+                    }
+                } catch (SocketTimeoutException ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (ds != null) {
+                ds.close();
+            }
+        }
+        return new ArrayList<Tv>(found.values());
     }
 
-    public void stop() {
-        on = false;
-        if (rx != null) rx.interrupt();
-        if (sock != null) { try { sock.close(); } catch (Exception ignored) {} }
-        sock = null;
-        try { if (nsd != null && disc != null) nsd.stopServiceDiscovery(disc); } catch (Throwable ignored) {}
-        try { if (lock != null && lock.isHeld()) lock.release(); } catch (Throwable ignored) {}
+    private static List<InetAddress> broadcastTargets(Context c) {
+        List<InetAddress> l = new ArrayList<InetAddress>();
+        try {
+            WifiManager wm = (WifiManager) c.getSystemService(Context.WIFI_SERVICE);
+            DhcpInfo d = wm != null ? wm.getDhcpInfo() : null;
+            if (d != null && d.ipAddress != 0 && d.netmask != 0) {
+                int bc = (d.ipAddress & d.netmask) | ~d.netmask;
+                byte[] q = new byte[]{(byte) (bc & 0xff), (byte) ((bc >> 8) & 0xff), (byte) ((bc >> 16) & 0xff),
+                        (byte) ((bc >> 24) & 0xff)};
+                l.add(InetAddress.getByAddress(q));
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            l.add(InetAddress.getByName("255.255.255.255"));
+        } catch (Throwable ignored) {
+        }
+        return l;
     }
 }

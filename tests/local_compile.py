@@ -104,6 +104,53 @@ def main():
         return 3
     import stubs_gen
     stubs_gen.generate(emit, r_class, WS, minimal=(ANDROID_JAR == FRAMEWORK_JAR))
+    # AIDL 生成类的可编译替身（Shizuku UserService 的 Binder 接口）
+    emit("gen/com/lancast/phone/IRelayCallback.java", """package com.lancast.phone;
+public interface IRelayCallback extends android.os.IInterface {
+    void onState(int state, String message);
+    public static abstract class Stub extends android.os.Binder implements IRelayCallback {
+        public static IRelayCallback asInterface(android.os.IBinder b){return null;}
+        public android.os.IBinder asBinder(){return null;}
+        public abstract void onState(int state, String message);
+    }
+}""")
+    emit("gen/com/lancast/phone/IRelayService.java", """package com.lancast.phone;
+public interface IRelayService extends android.os.IInterface {
+    void destroy() throws android.os.RemoteException;
+    void setCallback(IRelayCallback cb) throws android.os.RemoteException;
+    void startCast(String h,int p,String pin,String apk,String pkg,String label,
+        int w,int h2,int dpi,int bit,int fps,int audio,boolean force) throws android.os.RemoteException;
+    void switchApp(String pkg,String label,boolean force) throws android.os.RemoteException;
+    void stopCast() throws android.os.RemoteException;
+    void touch(int a,float u,float v) throws android.os.RemoteException;
+    void key(int a,int k,int r) throws android.os.RemoteException;
+    void pasteText(String t) throws android.os.RemoteException;
+    void requestKeyframe() throws android.os.RemoteException;
+    int getPreviewPort() throws android.os.RemoteException;
+    String getPreviewToken() throws android.os.RemoteException;
+    String getLog() throws android.os.RemoteException;
+    int getState() throws android.os.RemoteException;
+    public static abstract class Stub extends android.os.Binder implements IRelayService {
+        public static IRelayService asInterface(android.os.IBinder b){return null;}
+        public android.os.IBinder asBinder(){return null;}
+        public abstract void destroy() throws android.os.RemoteException;
+        public abstract void setCallback(IRelayCallback cb) throws android.os.RemoteException;
+        public abstract void startCast(String h,int p,String pin,String apk,String pkg,String label,
+            int w,int h2,int dpi,int bit,int fps,int audio,boolean force) throws android.os.RemoteException;
+        public abstract void switchApp(String pkg,String label,boolean force) throws android.os.RemoteException;
+        public abstract void stopCast() throws android.os.RemoteException;
+        public abstract void touch(int a,float u,float v) throws android.os.RemoteException;
+        public abstract void key(int a,int k,int r) throws android.os.RemoteException;
+        public abstract void pasteText(String t) throws android.os.RemoteException;
+        public abstract void requestKeyframe() throws android.os.RemoteException;
+        public abstract int getPreviewPort() throws android.os.RemoteException;
+        public abstract String getPreviewToken() throws android.os.RemoteException;
+        public abstract String getLog() throws android.os.RemoteException;
+        public abstract int getState() throws android.os.RemoteException;
+    }
+}""")
+    emit("gen/com/lancast/phone/BuildConfig.java", """package com.lancast.phone;
+public final class BuildConfig { public static final int VERSION_CODE = 12; }""")
     print("framework: %s" % os.path.basename(ANDROID_JAR))
     n = compile_stubs()
     print("stub 源文件 %d 个 → 编译通过" % n)
