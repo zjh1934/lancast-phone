@@ -26,10 +26,9 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: 推送前本地门槛（CI 复跑，结论以本地为准）
+      - name: 链路 harness（纯标准库，CI 复跑；完整本地门槛为 tests/gate.py）
         run: |
-          pip install -q javalang
-          python3 tests/gate.py
+          python3 tests/chain_sim.py
 
       - name: 编译 Release
         run: |
