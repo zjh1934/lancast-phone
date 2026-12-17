@@ -310,6 +310,8 @@ def feature_gate():
           'RuntimeLog.e("PROTO"' in tsv and 'protocol\\\":true' in tsv
           and 'RuntimeLog.e("PROTO"' in tcs)
     refdir = os.path.join(os.path.dirname(PHONE), "_ref/scrcpy")
+    if not os.path.isdir(refdir) or not glob.glob(refdir + "/*.java"):
+        refdir = os.path.join(PHONE, "tests/ref/scrcpy")
     check("本地有 scrcpy 真源码可核对",
           os.path.isdir(refdir) and len(glob.glob(refdir + "/*.java")) >= 8)
 

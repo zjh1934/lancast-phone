@@ -545,6 +545,10 @@ def skeleton_gate():
     import os
     ws = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     ref = os.path.join(ws, "_ref/scrcpy")
+    if not os.path.isdir(ref) or not glob.glob(ref + "/*.java"):
+        # CI 上无沙盒参考目录时，回落到随仓库提交的同一份真源码副本
+        ref = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ref/scrcpy")
+    import glob
     ph = os.path.join(ws, "lancast-phone/app/src/main/java/com/lancast/phone")
     tv = os.path.join(ws, "lancast-tv/app/src/main/java/com/lancast/tv")
     def txt(p): return open(p, encoding="utf-8").read() if os.path.exists(p) else ""
